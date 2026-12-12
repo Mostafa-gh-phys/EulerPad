@@ -1,0 +1,6 @@
+{
+  "name": "EulerPad — Scientific Handwriting & Note-Taking",
+  "description": "Local-first scientific digital notebook combining pressure-sensitive handwriting, local KaTeX mathematics, scientific plotting, geometry tools, and PDF annotation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

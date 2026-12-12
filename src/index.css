@@ -1,0 +1,66 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --font-handmath: 'Caveat', 'Comic Sans MS', cursive;
+    --accent-color: #2563EB;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    overscroll-behavior: none;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Handwriting-style KaTeX rendering mode */
+.katex-handwritten .katex {
+  font-family: var(--font-handmath), 'KaTeX_Math', serif !important;
+  letter-spacing: 0.015em;
+}
+.katex-handwritten .katex .mord,
+.katex-handwritten .katex .mop,
+.katex-handwritten .katex .mbin,
+.katex-handwritten .katex .mrel {
+  font-family: var(--font-handmath), 'KaTeX_Main', serif !important;
+}
+
+/* Custom Math Font mode */
+.katex-serif .katex {
+  font-family: 'Times New Roman', 'KaTeX_Main', Georgia, serif !important;
+}
+
+.katex-sans .katex {
+  font-family: var(--font-display), sans-serif !important;
+}
+
+/* Stylus canvas touch protection */
+.ink-surface {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Tabular numbers utility */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Print optimization */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
