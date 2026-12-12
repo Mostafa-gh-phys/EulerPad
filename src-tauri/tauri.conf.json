@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "EulerPad — Scientific Handwriting & Note-Taking",
         "width": 1400,
         "height": 900,

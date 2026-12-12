@@ -26,16 +26,17 @@ jobs:
 
       - name: Validate and apply version number
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          VERSION="${{ inputs.version }}"
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid version '$VERSION'. Expected SemVer format like 0.1.0 or 1.2.3-beta.1"
+          if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version '$INPUT_VERSION'. Expected SemVer format like 0.1.0 or 1.2.3-beta.1"
             exit 1
           fi
 
           node -e '
             const fs = require("fs");
-            const v = process.argv[1];
+            const v = process.env.INPUT_VERSION;
 
             const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
             pkg.version = v;
@@ -48,7 +49,7 @@ jobs:
             let cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
             cargo = cargo.replace(/^version\s*=\s*"[^"]*"/m, `version = "${v}"`);
             fs.writeFileSync("src-tauri/Cargo.toml", cargo);
-          ' "$VERSION"
+          '
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -59,9 +60,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo and Rust build
-        uses: swatinem/rust-cache@v2
+        uses: actions/cache@v4
         with:
-          workspaces: src-tauri
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
 
       - name: Install Linux Tauri & AppImage dependencies
         run: |
@@ -77,10 +86,15 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
-            fuse
+            libfuse2 \
+            desktop-file-utils \
+            squashfs-tools
 
       - name: Install npm dependencies
         run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript types
+        run: npm run lint
 
       - name: Build Tauri Linux AppImage
         env:
@@ -89,10 +103,19 @@ jobs:
 
       - name: Prepare normalized AppImage filename
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
+          shopt -s nullglob
+          appimages=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          if [ ${#appimages[@]} -eq 0 ]; then
+            echo "Error: No .AppImage file generated in src-tauri/target/release/bundle/appimage/"
+            exit 1
+          fi
           mkdir -p release-artifacts
-          cp src-tauri/target/release/bundle/appimage/*.AppImage \
-            "release-artifacts/EulerPad-${{ inputs.version }}-linux-x86_64.AppImage"
+          target="release-artifacts/EulerPad-${INPUT_VERSION}-linux-x86_64.AppImage"
+          cp "${appimages[0]}" "$target"
+          chmod +x "$target"
           ls -lh release-artifacts/
 
       - name: Upload AppImage artifact
