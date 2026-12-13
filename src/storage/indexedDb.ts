@@ -36,32 +36,60 @@ export const DEFAULT_STYLUS_SETTINGS: StylusSettings = {
   eraserButtonBehavior: 'stroke',
   toolbarPosition: 'top',
   accentColor: '#2563EB',
+  unit: 'px',
+  deviceMode: 'pc',
 };
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NOTEBOOKS)) {
-        db.createObjectStore(STORE_NOTEBOOKS, {keyPath: 'id'});
-      }
-      if (!db.objectStoreNames.contains(STORE_FOLDERS)) {
-        db.createObjectStore(STORE_FOLDERS, {keyPath: 'id'});
-      }
-      if (!db.objectStoreNames.contains(STORE_TEMPLATES)) {
-        db.createObjectStore(STORE_TEMPLATES, {keyPath: 'id'});
-      }
-      if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
-        db.createObjectStore(STORE_SETTINGS, {keyPath: 'key'});
-      }
-      if (!db.objectStoreNames.contains(STORE_RECOVERY)) {
-        db.createObjectStore(STORE_RECOVERY, {keyPath: 'notebookId'});
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    try {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_NOTEBOOKS)) {
+          db.createObjectStore(STORE_NOTEBOOKS, {keyPath: 'id'});
+        }
+        if (!db.objectStoreNames.contains(STORE_FOLDERS)) {
+          db.createObjectStore(STORE_FOLDERS, {keyPath: 'id'});
+        }
+        if (!db.objectStoreNames.contains(STORE_TEMPLATES)) {
+          db.createObjectStore(STORE_TEMPLATES, {keyPath: 'id'});
+        }
+        if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
+          db.createObjectStore(STORE_SETTINGS, {keyPath: 'key'});
+        }
+        if (!db.objectStoreNames.contains(STORE_RECOVERY)) {
+          db.createObjectStore(STORE_RECOVERY, {keyPath: 'notebookId'});
+        }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        dbPromise = null;
+        reject(req.error);
+      };
+      req.onblocked = () => {
+        dbPromise = null;
+        reject(new Error('IndexedDB open blocked'));
+      };
+    } catch (err) {
+      dbPromise = null;
+      reject(err);
+    }
   });
+  return dbPromise;
 }
 
 async function withStore<T>(
@@ -71,11 +99,37 @@ async function withStore<T>(
 ): Promise<T> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, mode);
-    const store = tx.objectStore(storeName);
-    const req = fn(store);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    try {
+      const tx = db.transaction(storeName, mode);
+      const store = tx.objectStore(storeName);
+      const req = fn(store);
+      let settled = false;
+      req.onsuccess = () => {
+        settled = true;
+        resolve(req.result);
+      };
+      req.onerror = () => {
+        if (!settled) {
+          settled = true;
+          reject(req.error);
+        }
+      };
+      tx.onabort = () => {
+        if (!settled) {
+          settled = true;
+          reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        }
+      };
+      tx.onerror = () => {
+        if (!settled) {
+          settled = true;
+          reject(tx.error ?? new Error('IndexedDB transaction error'));
+        }
+      };
+    } catch (err) {
+      dbPromise = null;
+      reject(err);
+    }
   });
 }
 

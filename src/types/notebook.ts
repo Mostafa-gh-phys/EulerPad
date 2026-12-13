@@ -1,4 +1,17 @@
-export type ThemeMode = 'light' | 'dark' | 'system';
+export type ThemeMode =
+  | 'light'
+  | 'dark'
+  | 'system'
+  | 'day-paper'
+  | 'day-sepia'
+  | 'day-sage'
+  | 'night-midnight'
+  | 'night-nord'
+  | 'night-obsidian';
+
+export type MeasurementUnit = 'px' | 'mm' | 'cm' | 'pt';
+
+export type DeviceInputMode = 'pc' | 'tablet';
 
 export type PenToolType = 'fountain' | 'ballpoint' | 'pencil' | 'marker' | 'highlighter';
 
@@ -264,6 +277,8 @@ export interface StylusSettings {
   eraserButtonBehavior: EraserMode;
   toolbarPosition: 'top' | 'left' | 'bottom';
   accentColor: string;
+  unit: MeasurementUnit;
+  deviceMode: DeviceInputMode;
 }
 
 export interface SavedPaperTemplate {

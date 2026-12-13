@@ -14,19 +14,17 @@ import {
   Hand,
   Highlighter,
   Image as ImageIcon,
+  Laptop,
   Lasso,
   LineChart,
-  Moon,
-  Monitor,
   Pen,
   PenTool,
-  Printer,
   Redo2,
   Ruler,
   Shapes,
   Sigma,
   Sliders,
-  Sun,
+  Tablet,
   Trash2,
   Type,
   Undo2,
@@ -35,7 +33,6 @@ import {
 } from 'lucide-react';
 import type {
   ActiveTool,
-  CanvasObject,
   EraserMode,
   GeometryToolState,
   ImageObject,
@@ -53,25 +50,26 @@ import type {
   TextObject,
   ThemeMode,
 } from '../types/notebook';
-import {
-  exportNotebookAsPDF,
-  exportNotebookNativeJson,
-  exportPageAsPNG,
-  exportPageAsSVG,
-} from '../utils/exportEngine';
+import {runLocalRecognition} from '../engine/recognitionEngine';
+import {getThemeDefinition} from '../utils/themes';
+import {formatUnitValue} from '../utils/units';
 import {InkCanvas, type LiveStylusTelemetry} from './InkCanvas';
 import {LatexEditorModal} from './LatexEditorModal';
 import {PlotEditorModal} from './PlotEditorModal';
 import {RecognitionModal} from './RecognitionModal';
 import {PaperSettingsModal} from './PaperSettingsModal';
+import {ThemePicker} from './ThemePicker';
+import {ExportModal} from './ExportModal';
 
 interface WorkspaceProps {
   notebook: NotebookDocument;
   darkMode: boolean;
+  systemDark: boolean;
   theme: ThemeMode;
   stylusSettings: StylusSettings;
   savedTemplates: SavedPaperTemplate[];
   onThemeChange: (t: ThemeMode) => void;
+  onStylusChange: (next: StylusSettings) => void;
   onBack: () => void;
   onSaveNotebook: (nb: NotebookDocument) => void;
   onSaveRecovery: (nb: NotebookDocument) => void;
@@ -81,13 +79,25 @@ interface WorkspaceProps {
 
 const INK_SWATCHES = ['#0F172A', '#2563EB', '#0891B2', '#DC2626', '#059669', '#D97706', '#7C3AED'];
 
+function clonePagesForHistory(pages: NotebookPage[]): NotebookPage[] {
+  return pages.map((p) => ({
+    ...p,
+    paperConfig: {...p.paperConfig},
+    strokes: JSON.parse(JSON.stringify(p.strokes)),
+    objects: JSON.parse(JSON.stringify(p.objects)),
+    // Keep pdfBackgroundDataUrl immutable string reference without cloning megabytes
+  }));
+}
+
 export const Workspace: React.FC<WorkspaceProps> = ({
   notebook,
   darkMode,
+  systemDark,
   theme,
   stylusSettings,
   savedTemplates,
   onThemeChange,
+  onStylusChange,
   onBack,
   onSaveNotebook,
   onSaveRecovery,
@@ -95,6 +105,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   onOpenCalibration,
 }) => {
   const [doc, setDoc] = useState<NotebookDocument>(notebook);
+  const docRef = useRef<NotebookDocument>(doc);
+  docRef.current = doc;
+
   const [activePageIdx, setActivePageIdx] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
@@ -111,7 +124,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({x: 0, y: 0});
   const [telemetry, setTelemetry] = useState<LiveStylusTelemetry | null>(null);
-  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
 
   const [geometryState, setGeometryState] = useState<GeometryToolState>({
     rulerVisible: false,
@@ -155,30 +168,33 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const activePage = doc.pages[activePageIdx] ?? doc.pages[0];
 
-  // Debounced autosave & crash recovery snapshot
+  // Debounced autosave & crash recovery snapshot (750ms reduces DB contention)
   useEffect(() => {
     const timer = window.setTimeout(() => {
       onSaveNotebook(doc);
       onSaveRecovery(doc);
-    }, 350);
+    }, 750);
     return () => window.clearTimeout(timer);
   }, [doc, onSaveNotebook, onSaveRecovery]);
 
   const handleUpdatePage = useCallback(
     (updater: (prev: NotebookPage) => NotebookPage, recordHistory = true) => {
-      setDoc((prevDoc) => {
-        if (recordHistory) {
-          setHistoryPast((past) => [
-            ...past.slice(-29),
-            JSON.parse(JSON.stringify(prevDoc.pages)),
-          ]);
-          setHistoryFuture([]);
-        }
-        const nextPages = prevDoc.pages.map((p, idx) =>
-          idx === activePageIdx ? updater(p) : p
-        );
-        return {...prevDoc, pages: nextPages, updatedAt: Date.now()};
-      });
+      const currentDoc = docRef.current;
+      if (recordHistory) {
+        const snapshot = clonePagesForHistory(currentDoc.pages);
+        setHistoryPast((past) => [...past.slice(-24), snapshot]);
+        setHistoryFuture([]);
+      }
+      const nextPages = currentDoc.pages.map((p, idx) =>
+        idx === activePageIdx ? updater(p) : p
+      );
+      const nextDoc: NotebookDocument = {
+        ...currentDoc,
+        pages: nextPages,
+        updatedAt: Date.now(),
+      };
+      docRef.current = nextDoc;
+      setDoc(nextDoc);
     },
     [activePageIdx]
   );
@@ -187,27 +203,111 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     setHistoryPast((past) => {
       if (past.length === 0) return past;
       const previous = past[past.length - 1];
-      setHistoryFuture((fut) => [
-        JSON.parse(JSON.stringify(doc.pages)),
-        ...fut.slice(0, 29),
-      ]);
-      setDoc((d) => ({...d, pages: previous, updatedAt: Date.now()}));
+      const currentSnap = clonePagesForHistory(docRef.current.pages);
+      setHistoryFuture((fut) => [currentSnap, ...fut.slice(0, 24)]);
+      const nextDoc = {
+        ...docRef.current,
+        pages: previous,
+        updatedAt: Date.now(),
+      };
+      docRef.current = nextDoc;
+      setDoc(nextDoc);
       return past.slice(0, -1);
     });
-  }, [doc.pages]);
+  }, []);
 
   const handleRedo = useCallback(() => {
     setHistoryFuture((fut) => {
       if (fut.length === 0) return fut;
       const next = fut[0];
-      setHistoryPast((past) => [
-        ...past.slice(-29),
-        JSON.parse(JSON.stringify(doc.pages)),
-      ]);
-      setDoc((d) => ({...d, pages: next, updatedAt: Date.now()}));
+      const currentSnap = clonePagesForHistory(docRef.current.pages);
+      setHistoryPast((past) => [...past.slice(-24), currentSnap]);
+      const nextDoc = {
+        ...docRef.current,
+        pages: next,
+        updatedAt: Date.now(),
+      };
+      docRef.current = nextDoc;
+      setDoc(nextDoc);
       return fut.slice(1);
     });
-  }, [doc.pages]);
+  }, []);
+
+  const handleDeviceModeSwitch = (deviceMode: 'pc' | 'tablet') => {
+    if (deviceMode === 'tablet') {
+      onStylusChange({
+        ...stylusSettings,
+        deviceMode: 'tablet',
+        toolbarPosition: 'left',
+        penOnlyMode: true,
+        palmRejection: true,
+        touchNavigation: true,
+      });
+    } else {
+      onStylusChange({
+        ...stylusSettings,
+        deviceMode: 'pc',
+        toolbarPosition: 'top',
+        penOnlyMode: false,
+      });
+    }
+  };
+
+  const handleInstantConvertText = useCallback(
+    async (
+      strokeIds: string[],
+      bbox: {x: number; y: number; width: number; height: number}
+    ) => {
+      const pageNow = docRef.current.pages[activePageIdx] ?? docRef.current.pages[0];
+      const selectedStrokes = pageNow.strokes.filter((s) =>
+        strokeIds.includes(s.id)
+      );
+      if (selectedStrokes.length === 0) return;
+
+      const res = await runLocalRecognition(selectedStrokes, 'text', 'en-US');
+      const recognized = res.output.trim();
+      if (!recognized) {
+        setRecognitionState({open: true, domain: 'text', strokeIds, bbox});
+        return;
+      }
+
+      const linesCount = Math.max(1, recognized.split('\n').length);
+      const estimatedFontSize = Math.max(
+        14,
+        Math.min(28, Math.round((bbox.height / linesCount) * 0.65))
+      );
+
+      const textObj: TextObject = {
+        id: `obj_text_${Date.now()}`,
+        type: 'text',
+        x: bbox.x,
+        y: bbox.y,
+        width: Math.max(200, bbox.width + 28),
+        height: Math.max(44, bbox.height + 16),
+        rotation: 0,
+        text: recognized,
+        fontFamily: 'IBM Plex Sans',
+        fontSize: estimatedFontSize,
+        fontWeight: '400',
+        align: 'left',
+        lineHeight: 1.4,
+        color: darkMode ? '#F1F5F9' : '#0F172A',
+        sourceStrokeIds: strokeIds,
+      };
+
+      handleUpdatePage(
+        (prev) => ({
+          ...prev,
+          strokes: prev.strokes.filter((s) => !strokeIds.includes(s.id)),
+          objects: [...prev.objects, textObj],
+        }),
+        true
+      );
+    },
+    [activePageIdx, darkMode, handleUpdatePage]
+  );
+
+  const themeDef = getThemeDefinition(theme, systemDark);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -639,6 +739,40 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             {doc.mode === 'paged' ? 'Switch to Infinite' : 'Switch to Paged'}
           </button>
 
+          {/* Separate Laptop (PC) and Tablet Mode Buttons */}
+          <div
+            className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/50"
+            role="group"
+            aria-label="Device mode switch"
+          >
+            <button
+              type="button"
+              onClick={() => handleDeviceModeSwitch('pc')}
+              aria-label="Laptop (PC) mode"
+              title="Laptop (PC) Mode"
+              className={`p-1.5 rounded-md transition-colors ${
+                stylusSettings.deviceMode === 'pc'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Laptop className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDeviceModeSwitch('tablet')}
+              aria-label="Tablet mode"
+              title="Tablet Mode (Left Dock + Pen-Only)"
+              className={`p-1.5 rounded-md transition-colors ${
+                stylusSettings.deviceMode === 'tablet'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Tablet className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setShowPaperModal(true)}
@@ -659,91 +793,21 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             <PenTool className="w-4 h-4" />
           </button>
 
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowExportMenu((v) => !v)}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium hover:opacity-90 whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Export
-            </button>
-
-            {showExportMenu && (
-              <div className="absolute right-0 mt-1.5 w-48 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1 z-50 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowExportMenu(false);
-                    exportNotebookAsPDF(doc);
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  Export Multi-Page PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowExportMenu(false);
-                    exportPageAsPNG(doc, activePage);
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  Export Current Page PNG
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowExportMenu(false);
-                    exportPageAsSVG(doc, activePage);
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  Export Vector SVG
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowExportMenu(false);
-                    exportNotebookNativeJson(doc);
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  Export .eulerpad.json
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowExportMenu(false);
-                    window.print();
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 border-t border-slate-100 dark:border-slate-800"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  Print Notebook
-                </button>
-              </div>
-            )}
-          </div>
-
           <button
             type="button"
-            aria-label={`Theme: ${theme}`}
-            onClick={() =>
-              onThemeChange(
-                theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light'
-              )
-            }
-            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            onClick={() => setShowExportModal(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium hover:opacity-90 whitespace-nowrap"
           >
-            {theme === 'light' ? (
-              <Sun className="w-4 h-4" />
-            ) : theme === 'dark' ? (
-              <Moon className="w-4 h-4" />
-            ) : (
-              <Monitor className="w-4 h-4" />
-            )}
+            <Download className="w-3.5 h-3.5" />
+            Export
           </button>
+
+          <ThemePicker
+            theme={theme}
+            systemDark={systemDark}
+            onChange={onThemeChange}
+            compact
+          />
         </div>
       </header>
 
@@ -806,7 +870,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   onChange={(e) => setStrokeWidth(Number(e.target.value))}
                   className="w-20 accent-blue-600"
                 />
-                <span className="font-mono tabular-nums w-8">{strokeWidth}px</span>
+                <span className="font-mono tabular-nums min-w-10">
+                  {formatUnitValue(strokeWidth, stylusSettings.unit)}
+                </span>
               </label>
 
               <label className="flex items-center gap-1.5">
@@ -857,7 +923,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   onChange={(e) => setEraserSize(Number(e.target.value))}
                   className="w-24 accent-rose-600"
                 />
-                <span className="font-mono tabular-nums">{eraserSize}px</span>
+                <span className="font-mono tabular-nums">
+                  {formatUnitValue(eraserSize, stylusSettings.unit)}
+                </span>
               </label>
             </>
           )}
@@ -1031,6 +1099,11 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           page={activePage}
           mode={doc.mode}
           darkMode={darkMode}
+          themePaperColors={{
+            paperBg: themeDef.paperBg,
+            paperGrid: themeDef.paperGrid,
+            paperMargin: themeDef.paperMargin,
+          }}
           activeTool={activeTool}
           penType={penType}
           inkColor={inkColor}
@@ -1058,6 +1131,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           onOpenRecognition={(domain, strokeIds, bbox) =>
             setRecognitionState({open: true, domain, strokeIds, bbox})
           }
+          onInstantConvertText={handleInstantConvertText}
           onUndoRequest={handleUndo}
         />
       </div>
@@ -1227,6 +1301,8 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       {showPaperModal && (
         <PaperSettingsModal
           config={activePage.paperConfig}
+          unit={stylusSettings.unit}
+          onUnitChange={(u) => onStylusChange({...stylusSettings, unit: u})}
           savedTemplates={savedTemplates}
           onSaveTemplate={onSaveCustomTemplate}
           onApply={(nextConfig, applyToAll) => {
@@ -1243,6 +1319,16 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             setShowPaperModal(false);
           }}
           onClose={() => setShowPaperModal(false)}
+        />
+      )}
+
+      {/* Export & Print Modal */}
+      {showExportModal && (
+        <ExportModal
+          notebook={doc}
+          activePage={activePage}
+          unit={stylusSettings.unit}
+          onClose={() => setShowExportModal(false)}
         />
       )}
     </div>

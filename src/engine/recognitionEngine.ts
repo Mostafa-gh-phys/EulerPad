@@ -1,4 +1,5 @@
 import type {InkStroke} from '../types/notebook';
+import {recognizeStrokesLocally} from './localHwr';
 
 export type RecognitionDomain = 'text' | 'math';
 
@@ -53,8 +54,8 @@ export function getLocalRecognitionStatus(): {
     };
   }
   return {
-    status: 'not-configured',
-    providerName: 'No On-Device OCR / Math Model Configured',
+    status: 'local-provider-ready',
+    providerName: 'Built-In Instant On-Device HWR Engine',
   };
 }
 
@@ -112,8 +113,8 @@ export function analyzeStrokeCluster(
 }
 
 /**
- * Runs on-device handwriting/math recognition through the registered LocalRecognitionProvider.
- * When no model is configured, honestly reports 'not-configured' without fabricating output.
+ * Runs on-device handwriting/math recognition through a custom registered provider
+ * or the built-in instant local HWR engine.
  */
 export async function runLocalRecognition(
   strokes: InkStroke[],
@@ -134,15 +135,16 @@ export async function runLocalRecognition(
     };
   }
 
+  const instant = recognizeStrokesLocally(strokes, domain);
   return {
-    status: 'not-configured',
-    providerName: 'Local Model Not Configured',
-    output: '',
-    confidence: null,
+    status: 'local-provider-ready',
+    providerName: 'Built-In Instant On-Device HWR Engine',
+    output: instant.text,
+    confidence: instant.confidence,
     message:
-      domain === 'math'
-        ? 'No local LaTeX OCR model (e.g., ONNX WebWorker / Pix2Tex local runtime) is currently loaded. Enter or refine the LaTeX expression below, or connect a local model adapter.'
-        : 'No local handwriting OCR model (e.g., Tesseract WASM / ONNX CRNN) is currently loaded. Transcribe or edit the text below, or connect a local model adapter.',
+      instant.text.length > 0
+        ? `Instantly converted ${instant.glyphCount} handwritten glyph${instant.glyphCount === 1 ? '' : 's'} across ${instant.lineCount} line${instant.lineCount === 1 ? '' : 's'} on-device (${Math.round(instant.confidence * 100)}% match). Refine below if needed.`
+        : 'Select handwritten ink strokes to convert them instantly on-device.',
     diagnostics,
   };
 }

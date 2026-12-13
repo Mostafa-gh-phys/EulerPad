@@ -96,16 +96,30 @@ export function renderPaperBackground(
   height: number,
   offsetX = 0,
   offsetY = 0,
-  adaptDarkMode = false
+  adaptDarkMode = false,
+  themePaperColors?: {paperBg: string; paperGrid: string; paperMargin: string}
 ): void {
   const isDefaultWhite =
     config.backgroundColor.toUpperCase() === '#FFFFFF' ||
     config.backgroundColor.toUpperCase() === '#F8FAFC';
-  const bg = adaptDarkMode && isDefaultWhite ? '#111827' : config.backgroundColor;
+  const bg =
+    isDefaultWhite && themePaperColors
+      ? themePaperColors.paperBg
+      : adaptDarkMode && isDefaultWhite
+        ? '#111827'
+        : config.backgroundColor;
   const gridCol =
-    adaptDarkMode && isDefaultWhite ? '#334155' : config.gridColor;
+    isDefaultWhite && themePaperColors
+      ? themePaperColors.paperGrid
+      : adaptDarkMode && isDefaultWhite
+        ? '#334155'
+        : config.gridColor;
   const marginCol =
-    adaptDarkMode && isDefaultWhite ? '#7F1D1D' : config.marginColor;
+    isDefaultWhite && themePaperColors
+      ? themePaperColors.paperMargin
+      : adaptDarkMode && isDefaultWhite
+        ? '#7F1D1D'
+        : config.marginColor;
 
   ctx.save();
   ctx.fillStyle = bg;

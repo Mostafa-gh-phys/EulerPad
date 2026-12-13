@@ -18,15 +18,17 @@ import {
   samplePolarFunction,
 } from './mathEval';
 import {analyzeStrokeCluster, runLocalRecognition} from './recognitionEngine';
+import {recognizeStrokesLocally, segmentStrokesIntoLines} from './localHwr';
+import {formatUnitValue, pxToUnit, unitToPx} from '../utils/units';
 import type {InkPoint, InkStroke} from '../types/notebook';
 
 function makePoint(x: number, y: number, pressure = 0.5): InkPoint {
   return {x, y, pressure, tiltX: 0, tiltY: 0, twist: 0, t: 0};
 }
 
-function makeStroke(points: InkPoint[]): InkStroke {
+function makeStroke(points: InkPoint[], id = 's1'): InkStroke {
   return {
-    id: 's1',
+    id,
     tool: 'fountain',
     color: '#0f172a',
     baseWidth: 2,
@@ -122,7 +124,7 @@ test('mathEval parses implicit multiplication, constants, derivatives, and sampl
   assert.equal(param.length, 17);
 });
 
-test('recognitionEngine honestly reports unconfigured status and computes real stroke diagnostics', async () => {
+test('recognitionEngine computes stroke diagnostics and returns instant on-device HWR output', async () => {
   const s = makeStroke([makePoint(10, 20, 0.4), makePoint(50, 60, 0.8)]);
   const diag = analyzeStrokeCluster([s]);
   assert.equal(diag.strokeCount, 1);
@@ -131,6 +133,47 @@ test('recognitionEngine honestly reports unconfigured status and computes real s
   assert.equal(diag.boundingHeight, 40);
 
   const res = await runLocalRecognition([s], 'math', 'en');
-  assert.equal(res.status, 'not-configured');
-  assert.equal(res.output, '');
+  assert.equal(res.status, 'local-provider-ready');
+  assert.ok(res.output.length > 0);
+});
+
+test('localHwr segments lines, spaces, and recognizes geometric glyphs offline', () => {
+  // 'H' (two verticals + crossbar) at x=20..50
+  const hLeft = makeStroke([makePoint(20, 20), makePoint(20, 70)], 'h1');
+  const hRight = makeStroke([makePoint(50, 20), makePoint(50, 70)], 'h2');
+  const hBar = makeStroke([makePoint(20, 45), makePoint(50, 45)], 'h3');
+
+  // 'i' (dot + stem) at x=68
+  const iDot = makeStroke([makePoint(68, 22), makePoint(69, 23)], 'i1');
+  const iStem = makeStroke([makePoint(68, 35), makePoint(68, 70)], 'i2');
+
+  // Second word '+' after wide horizontal gap at x=140..180
+  const pH = makeStroke([makePoint(140, 45), makePoint(180, 45)], 'p1');
+  const pV = makeStroke([makePoint(160, 25), makePoint(160, 65)], 'p2');
+
+  // '=' at x=200..240
+  const eqTop = makeStroke([makePoint(200, 38), makePoint(240, 38)], 'e1');
+  const eqBot = makeStroke([makePoint(200, 54), makePoint(240, 54)], 'e2');
+
+  const lines = segmentStrokesIntoLines([hLeft, hRight, hBar, iDot, iStem, pH, pV, eqTop, eqBot]);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].clusters.length, 4);
+
+  const rec = recognizeStrokesLocally([hLeft, hRight, hBar, iDot, iStem, pH, pV, eqTop, eqBot], 'text');
+  assert.equal(rec.text, 'Hi +=');
+  assert.ok(rec.confidence > 0.7);
+});
+
+test('measurement unit conversions convert accurately between px, mm, cm, and pt', () => {
+  assert.equal(pxToUnit(96, 'px'), 96);
+  assert.ok(Math.abs(pxToUnit(96, 'mm') - 25.4) < 1e-6);
+  assert.ok(Math.abs(pxToUnit(96, 'cm') - 2.54) < 1e-6);
+  assert.ok(Math.abs(pxToUnit(96, 'pt') - 72) < 1e-6);
+
+  assert.ok(Math.abs(unitToPx(25.4, 'mm') - 96) < 1e-6);
+  assert.ok(Math.abs(unitToPx(2.54, 'cm') - 96) < 1e-6);
+  assert.ok(Math.abs(unitToPx(72, 'pt') - 96) < 1e-6);
+
+  assert.equal(formatUnitValue(96, 'pt'), '72pt');
+  assert.equal(formatUnitValue(96, 'cm'), '2.54cm');
 });

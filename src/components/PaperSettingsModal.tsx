@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {FileText, Save, X} from 'lucide-react';
 import type {
+  MeasurementUnit,
   PaperConfig,
   PaperOrientation,
   PaperSizeId,
@@ -12,9 +13,17 @@ import {
   PAPER_TEMPLATES,
   resolvePaperDimensions,
 } from '../utils/paperTemplates';
+import {
+  MEASUREMENT_UNITS,
+  formatUnitValue,
+  pxToUnit,
+  unitToPx,
+} from '../utils/units';
 
 interface PaperSettingsModalProps {
   config: PaperConfig;
+  unit: MeasurementUnit;
+  onUnitChange?: (unit: MeasurementUnit) => void;
   savedTemplates: SavedPaperTemplate[];
   onSaveTemplate: (name: string, config: PaperConfig) => void;
   onApply: (next: PaperConfig, applyToAllPages: boolean) => void;
@@ -23,6 +32,8 @@ interface PaperSettingsModalProps {
 
 export const PaperSettingsModal: React.FC<PaperSettingsModalProps> = ({
   config,
+  unit,
+  onUnitChange,
   savedTemplates,
   onSaveTemplate,
   onApply,
@@ -56,6 +67,12 @@ export const PaperSettingsModal: React.FC<PaperSettingsModalProps> = ({
     onApply(draft, applyToAll);
   };
 
+  const minDimUnit = Number(pxToUnit(320, unit).toFixed(unit === 'px' ? 0 : 1));
+  const maxDimUnit = Number(pxToUnit(2400, unit).toFixed(unit === 'px' ? 0 : 1));
+  const displayW = Number(pxToUnit(draft.width, unit).toFixed(unit === 'px' ? 0 : 1));
+  const displayH = Number(pxToUnit(draft.height, unit).toFixed(unit === 'px' ? 0 : 1));
+  const dimStep = unit === 'px' ? 1 : unit === 'cm' ? 0.1 : 1;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
@@ -74,14 +91,35 @@ export const PaperSettingsModal: React.FC<PaperSettingsModalProps> = ({
               Page Dimensions &amp; Paper Template
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close paper settings"
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {onUnitChange && (
+              <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60">
+                {MEASUREMENT_UNITS.map((u) => (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => onUnitChange(u.id)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
+                      unit === u.id
+                        ? 'bg-blue-600 text-white font-semibold'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                    title={u.fullName}
+                  >
+                    {u.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close paper settings"
+              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
@@ -89,7 +127,7 @@ export const PaperSettingsModal: React.FC<PaperSettingsModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="paper-size-select" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                Paper Size
+                Paper Size ({formatUnitValue(draft.width, unit)} × {formatUnitValue(draft.height, unit)})
               </label>
               <select
                 id="paper-size-select"
@@ -135,24 +173,32 @@ export const PaperSettingsModal: React.FC<PaperSettingsModalProps> = ({
           {draft.sizeId === 'Custom' && (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-slate-500 mb-1">Width (px)</label>
+                <label className="block text-xs text-slate-500 mb-1">Width ({unit})</label>
                 <input
                   type="number"
-                  min={320}
-                  max={2400}
-                  value={draft.width}
-                  onChange={(e) => setDraft({...draft, width: Number(e.target.value)})}
+                  min={minDimUnit}
+                  max={maxDimUnit}
+                  step={dimStep}
+                  value={displayW}
+                  onChange={(e) => {
+                    const nextPx = Math.round(unitToPx(Number(e.target.value) || 0, unit));
+                    setDraft({...draft, width: Math.max(320, Math.min(2400, nextPx))});
+                  }}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-mono"
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-500 mb-1">Height (px)</label>
+                <label className="block text-xs text-slate-500 mb-1">Height ({unit})</label>
                 <input
                   type="number"
-                  min={320}
-                  max={2400}
-                  value={draft.height}
-                  onChange={(e) => setDraft({...draft, height: Number(e.target.value)})}
+                  min={minDimUnit}
+                  max={maxDimUnit}
+                  step={dimStep}
+                  value={displayH}
+                  onChange={(e) => {
+                    const nextPx = Math.round(unitToPx(Number(e.target.value) || 0, unit));
+                    setDraft({...draft, height: Math.max(320, Math.min(2400, nextPx))});
+                  }}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-mono"
                 />
               </div>
@@ -223,7 +269,7 @@ export const PaperSettingsModal: React.FC<PaperSettingsModalProps> = ({
             </label>
             <div>
               <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                Spacing ({draft.gridSpacing}px)
+                Spacing ({formatUnitValue(draft.gridSpacing, unit)})
               </label>
               <input
                 type="range"

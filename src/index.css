@@ -7,7 +7,68 @@
     --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     --font-handmath: 'Caveat', 'Comic Sans MS', cursive;
+    --font-computer-modern: 'KaTeX_Main', 'Latin Modern Roman', 'Computer Modern', Georgia, serif;
     --accent-color: #2563EB;
+  }
+
+  /* Day Theme: Warm Parchment (Sepia) */
+  html[data-theme='day-sepia'] {
+    --color-white: #FCF9F1;
+    --color-slate-50: #F4EFE4;
+    --color-slate-100: #ECE4D3;
+    --color-slate-200: #DDD3BE;
+    --color-slate-300: #C8BBA0;
+    --color-slate-500: #6E614E;
+    --color-slate-600: #554939;
+    --color-slate-700: #3E3427;
+    --color-slate-900: #292118;
+    --color-blue-600: #B45309;
+    --color-blue-700: #92400E;
+    --color-blue-50: #FEF3C7;
+  }
+
+  /* Day Theme: Sage Botanical */
+  html[data-theme='day-sage'] {
+    --color-white: #F9FCFA;
+    --color-slate-50: #EFF5F1;
+    --color-slate-100: #E3EDE7;
+    --color-slate-200: #CBE0D5;
+    --color-slate-300: #A7C7B7;
+    --color-slate-500: #4A6658;
+    --color-slate-600: #354F42;
+    --color-slate-700: #243A2F;
+    --color-slate-900: #132A20;
+    --color-blue-600: #0D9488;
+    --color-blue-700: #0F766E;
+    --color-blue-50: #CCFBF1;
+  }
+
+  /* Night Theme: Arctic Nord */
+  html[data-theme='night-nord'] {
+    --color-slate-950: #242933;
+    --color-slate-900: #2E3440;
+    --color-slate-800: #3B4252;
+    --color-slate-700: #4C566A;
+    --color-slate-400: #9BA5B8;
+    --color-slate-300: #D8DEE9;
+    --color-slate-100: #ECEFF4;
+    --color-blue-600: #5E81AC;
+    --color-blue-700: #4C6F99;
+    --color-blue-400: #88C0D0;
+  }
+
+  /* Night Theme: Obsidian Chalk */
+  html[data-theme='night-obsidian'] {
+    --color-slate-950: #06070A;
+    --color-slate-900: #0E1016;
+    --color-slate-800: #1C202B;
+    --color-slate-700: #2D3343;
+    --color-slate-400: #A1A1AA;
+    --color-slate-300: #E4E4E7;
+    --color-slate-100: #FAFAFA;
+    --color-blue-600: #D97706;
+    --color-blue-700: #B45309;
+    --color-blue-400: #FBBF24;
   }
 
   body {
@@ -17,6 +78,11 @@
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+  }
+
+  .font-computer-modern {
+    font-family: var(--font-computer-modern);
+    letter-spacing: -0.015em;
   }
 
   code, pre, .font-mono {

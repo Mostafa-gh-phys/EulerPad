@@ -1,10 +1,14 @@
 import React, {useRef} from 'react';
 import {RotateCw, Compass as CompassIcon, Ruler as RulerIcon} from 'lucide-react';
-import type {GeometryToolState} from '../types/notebook';
+import type {GeometryToolState, MeasurementUnit} from '../types/notebook';
+import {formatUnitValue} from '../utils/units';
 
 interface GeometryOverlayProps {
   state: GeometryToolState;
   zoom: number;
+  offsetX?: number;
+  offsetY?: number;
+  unit?: MeasurementUnit;
   onChange: (next: GeometryToolState) => void;
   onDrawCircleFromCompass: (cx: number, cy: number, radius: number) => void;
   onDrawLineFromRuler: (x1: number, y1: number, x2: number, y2: number) => void;
@@ -13,6 +17,9 @@ interface GeometryOverlayProps {
 export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
   state,
   zoom,
+  offsetX = 0,
+  offsetY = 0,
+  unit = 'cm',
   onChange,
   onDrawCircleFromCompass,
   onDrawLineFromRuler,
@@ -33,7 +40,11 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
     mode: 'move' | 'rotate' | 'resize'
   ) => {
     e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic/lost pointer capture
+    }
     dragRef.current = {
       tool,
       mode,
@@ -99,10 +110,10 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
         <div
           className="pointer-events-auto absolute select-none"
           style={{
-            left: state.rulerX,
-            top: state.rulerY,
-            width: state.rulerLength,
-            height: 54,
+            left: state.rulerX * zoom + offsetX,
+            top: state.rulerY * zoom + offsetY,
+            width: state.rulerLength * zoom,
+            height: 54 * zoom,
             transform: `rotate(${state.rulerAngleDeg}deg)`,
             transformOrigin: '0 0',
           }}
@@ -117,7 +128,7 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
                   key={x}
                   className="absolute top-0 bg-slate-700 dark:bg-slate-300"
                   style={{
-                    left: x,
+                    left: x * zoom,
                     width: 1,
                     height: x % 50 === 0 ? 12 : 7,
                   }}
@@ -127,7 +138,7 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
             <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-200">
               <span className="flex items-center gap-1">
                 <RulerIcon className="w-3 h-3" />
-                {state.rulerAngleDeg}° · {Math.round(state.rulerLength / 37.8)} cm
+                {state.rulerAngleDeg}° · {formatUnitValue(state.rulerLength, unit)}
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -166,18 +177,19 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
         <div
           className="pointer-events-auto absolute select-none cursor-move"
           style={{
-            left: state.protractorX - state.protractorRadius,
-            top: state.protractorY - state.protractorRadius,
-            width: state.protractorRadius * 2,
-            height: state.protractorRadius + 24,
+            left: (state.protractorX - state.protractorRadius) * zoom + offsetX,
+            top: (state.protractorY - state.protractorRadius) * zoom + offsetY,
+            width: state.protractorRadius * 2 * zoom,
+            height: (state.protractorRadius + 24) * zoom,
           }}
           onPointerDown={(e) => handlePointerDown(e, 'protractor', 'move')}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
         >
           <svg
-            width={state.protractorRadius * 2}
-            height={state.protractorRadius + 24}
+            width={state.protractorRadius * 2 * zoom}
+            height={(state.protractorRadius + 24) * zoom}
+            viewBox={`0 0 ${state.protractorRadius * 2} ${state.protractorRadius + 24}`}
             className="overflow-visible"
           >
             <path
@@ -227,10 +239,10 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
         <div
           className="pointer-events-auto absolute select-none"
           style={{
-            left: state.compassX - state.compassRadius,
-            top: state.compassY - state.compassRadius,
-            width: state.compassRadius * 2,
-            height: state.compassRadius * 2,
+            left: (state.compassX - state.compassRadius) * zoom + offsetX,
+            top: (state.compassY - state.compassRadius) * zoom + offsetY,
+            width: state.compassRadius * 2 * zoom,
+            height: state.compassRadius * 2 * zoom,
           }}
         >
           <div
@@ -241,7 +253,7 @@ export const GeometryOverlay: React.FC<GeometryOverlayProps> = ({
           >
             <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 text-[11px] font-mono tabular-nums shadow-xs">
               <CompassIcon className="w-3.5 h-3.5 text-cyan-600" />
-              <span>r = {state.compassRadius}px</span>
+              <span>r = {formatUnitValue(state.compassRadius, unit)}</span>
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}

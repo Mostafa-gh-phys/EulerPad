@@ -7,6 +7,7 @@ import {
   Sparkles,
   Trash2,
   Type,
+  Wand2,
   X,
 } from 'lucide-react';
 import type {
@@ -26,7 +27,6 @@ import type {
 } from '../types/notebook';
 import {
   computeStrokeBBox,
-  computeStrokeWidth,
   hitTestStroke,
   isPointInPolygon,
   isStrokeSelectedByLasso,
@@ -58,6 +58,7 @@ interface InkCanvasProps {
   page: NotebookPage;
   mode: NotebookMode;
   darkMode: boolean;
+  themePaperColors?: {paperBg: string; paperGrid: string; paperMargin: string};
   activeTool: ActiveTool;
   penType: PenToolType;
   inkColor: string;
@@ -86,6 +87,10 @@ interface InkCanvasProps {
     strokeIds: string[],
     bbox: {x: number; y: number; width: number; height: number}
   ) => void;
+  onInstantConvertText: (
+    strokeIds: string[],
+    bbox: {x: number; y: number; width: number; height: number}
+  ) => void;
   onUndoRequest: () => void;
 }
 
@@ -93,6 +98,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
   page,
   mode,
   darkMode,
+  themePaperColors,
   activeTool,
   penType,
   inkColor,
@@ -114,12 +120,20 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
   onEditLatexObject,
   onEditPlotObject,
   onOpenRecognition,
+  onInstantConvertText,
   onUndoRequest,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const committedCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
   const pdfImageCacheRef = useRef<{url: string; img: HTMLImageElement} | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [viewportSize, setViewportSize] = useState({width: 1000, height: 700});
   const [selectedStrokeIds, setSelectedStrokeIds] = useState<string[]>([]);
@@ -200,13 +214,22 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
   const canvasCssHeight =
     mode === 'infinite' ? viewportSize.height : page.paperConfig.height;
 
+  // Compute safe high-DPI backing scale for crisp rendering even when zoomed up to 3.5x
+  const getPagedBackingScale = useCallback(() => {
+    const dpr = window.devicePixelRatio || 1;
+    const maxDim = Math.max(1, page.paperConfig.width, page.paperConfig.height);
+    const maxAllowedScale = 4096 / maxDim;
+    return Math.min(dpr * Math.max(1, zoom), maxAllowedScale);
+  }, [page.paperConfig.height, page.paperConfig.width, zoom]);
+
   // Render committed layer (paper + PDF underlay + strokes)
   const redrawCommittedLayer = useCallback(() => {
     const canvas = committedCanvasRef.current;
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
-    const targetW = Math.round(canvasCssWidth * dpr);
-    const targetH = Math.round(canvasCssHeight * dpr);
+    const scaleFactor = mode === 'infinite' ? dpr : getPagedBackingScale();
+    const targetW = Math.round(canvasCssWidth * scaleFactor);
+    const targetH = Math.round(canvasCssHeight * scaleFactor);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -215,7 +238,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
     if (!ctx) return;
 
     ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(scaleFactor, 0, 0, scaleFactor, 0, 0);
     ctx.clearRect(0, 0, canvasCssWidth, canvasCssHeight);
 
     if (mode === 'infinite') {
@@ -233,7 +256,8 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
         worldH,
         worldX,
         worldY,
-        darkMode
+        darkMode,
+        themePaperColors
       );
       for (const s of page.strokes) {
         drawStrokeToContext(ctx, s);
@@ -247,7 +271,8 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
         page.paperConfig.height,
         0,
         0,
-        darkMode
+        darkMode,
+        themePaperColors
       );
       if (page.pdfBackgroundDataUrl) {
         const cached = pdfImageCacheRef.current;
@@ -260,12 +285,14 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
             page.paperConfig.height
           );
         } else {
+          const targetUrl = page.pdfBackgroundDataUrl;
           const img = new Image();
           img.onload = () => {
-            pdfImageCacheRef.current = {url: page.pdfBackgroundDataUrl!, img};
+            if (!mountedRef.current) return;
+            pdfImageCacheRef.current = {url: targetUrl, img};
             redrawCommittedLayer();
           };
-          img.src = page.pdfBackgroundDataUrl;
+          img.src = targetUrl;
         }
       }
       for (const s of page.strokes) {
@@ -278,12 +305,14 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
     canvasCssHeight,
     canvasCssWidth,
     darkMode,
+    getPagedBackingScale,
     mode,
     page.paperConfig,
     page.pdfBackgroundDataUrl,
     page.strokes,
     pan.x,
     pan.y,
+    themePaperColors,
     zoom,
   ]);
 
@@ -296,8 +325,9 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
     const canvas = liveCanvasRef.current;
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
-    const targetW = Math.round(canvasCssWidth * dpr);
-    const targetH = Math.round(canvasCssHeight * dpr);
+    const scaleFactor = mode === 'infinite' ? dpr : getPagedBackingScale();
+    const targetW = Math.round(canvasCssWidth * scaleFactor);
+    const targetH = Math.round(canvasCssHeight * scaleFactor);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -306,7 +336,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
     if (!ctx) return;
 
     ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(scaleFactor, 0, 0, scaleFactor, 0, 0);
     ctx.clearRect(0, 0, canvasCssWidth, canvasCssHeight);
 
     if (mode === 'infinite') {
@@ -396,6 +426,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
   }, [
     canvasCssHeight,
     canvasCssWidth,
+    getPagedBackingScale,
     inkColor,
     lineStyle,
     mode,
@@ -509,6 +540,14 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
     return activeTool;
   };
 
+  const safeSetPointerCapture = (el: HTMLCanvasElement, pointerId: number) => {
+    try {
+      el.setPointerCapture(pointerId);
+    } catch {
+      // Ignore lost/synthetic pointerId
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button === 1) {
       // Middle mouse always pans
@@ -518,7 +557,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
         origPanX: pan.x,
         origPanY: pan.y,
       };
-      e.currentTarget.setPointerCapture(e.pointerId);
+      safeSetPointerCapture(e.currentTarget, e.pointerId);
       return;
     }
 
@@ -539,7 +578,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
             origPanX: pan.x,
             origPanY: pan.y,
           };
-          e.currentTarget.setPointerCapture(e.pointerId);
+          safeSetPointerCapture(e.currentTarget, e.pointerId);
         }
         return;
       }
@@ -550,7 +589,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
       return;
     }
 
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
     setShapeSuggestion(null);
 
     const docPt = clientToDocCoords(e.clientX, e.clientY);
@@ -1029,7 +1068,12 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
           ? '2 5'
           : undefined;
     return (
-      <svg width={shape.width} height={shape.height} className="overflow-visible">
+      <svg
+        width={shape.width * zoom}
+        height={shape.height * zoom}
+        viewBox={`0 0 ${Math.max(1, shape.width)} ${Math.max(1, shape.height)}`}
+        className="overflow-visible"
+      >
         {shape.shapeKind === 'rectangle' && (
           <rect
             x={0}
@@ -1157,6 +1201,8 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
     mode === 'infinite' ? canvasCssWidth : Math.round(page.paperConfig.width * zoom);
   const scaledH =
     mode === 'infinite' ? canvasCssHeight : Math.round(page.paperConfig.height * zoom);
+  const objOffsetX = mode === 'infinite' ? pan.x : 0;
+  const objOffsetY = mode === 'infinite' ? pan.y : 0;
 
   return (
     <div
@@ -1200,17 +1246,14 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
         style={{
           width: mode === 'infinite' ? '100%' : scaledW,
           height: mode === 'infinite' ? '100%' : scaledH,
-          transform:
-            mode === 'paged' ? undefined : undefined,
         }}
       >
-        {/* Inner logical coordinate wrapper scaled cleanly */}
+        {/* Inner stage sized directly in zoomed CSS pixels (NO transform: scale blur!) */}
         <div
-          className="relative origin-top-left"
+          className="relative"
           style={{
-            width: canvasCssWidth,
-            height: canvasCssHeight,
-            transform: mode === 'paged' ? `scale(${zoom})` : undefined,
+            width: scaledW,
+            height: scaledH,
           }}
         >
           {/* Layer 1 & 2: Paper + Committed Strokes */}
@@ -1231,18 +1274,8 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
             onPointerCancel={finishInteraction}
           />
 
-          {/* Layer 4: Vector / Math / Plot / Text Objects */}
-          <div
-            className="absolute inset-0 pointer-events-none overflow-visible"
-            style={
-              mode === 'infinite'
-                ? {
-                    transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-                    transformOrigin: '0 0',
-                  }
-                : undefined
-            }
-          >
+          {/* Layer 4: Vector / Math / Plot / Text Objects rendered at true zoomed scale */}
+          <div className="absolute inset-0 pointer-events-none overflow-visible">
             {page.objects.map((obj) => {
               const isSelected = selectedObjectIds.includes(obj.id);
               return (
@@ -1256,10 +1289,10 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
                     if (obj.type === 'text') setEditingTextId(obj.id);
                   }}
                   style={{
-                    left: obj.x,
-                    top: obj.y,
-                    width: obj.width,
-                    height: obj.height,
+                    left: obj.x * zoom + objOffsetX,
+                    top: obj.y * zoom + objOffsetY,
+                    width: obj.width * zoom,
+                    height: obj.height * zoom,
                     transform: obj.rotation ? `rotate(${obj.rotation}deg)` : undefined,
                   }}
                   className={`absolute pointer-events-auto ${
@@ -1275,12 +1308,15 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
                   {obj.type === 'shape' && renderShapeSvg(obj)}
 
                   {obj.type === 'latex' && (
-                    <div className="w-full h-full flex items-center px-2 overflow-visible">
+                    <div
+                      className="w-full h-full flex items-center overflow-visible"
+                      style={{paddingLeft: 8 * zoom, paddingRight: 8 * zoom}}
+                    >
                       <LatexRenderer
                         latex={obj.latex}
                         displayMode={obj.displayMode}
                         renderStyle={obj.renderStyle}
-                        fontSize={obj.fontSize}
+                        fontSize={obj.fontSize * zoom}
                         color={
                           darkMode && obj.color === '#0F172A'
                             ? '#F1F5F9'
@@ -1291,7 +1327,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
                   )}
 
                   {obj.type === 'plot' && (
-                    <PlotSvgRenderer plot={obj} darkMode={darkMode} />
+                    <PlotSvgRenderer plot={obj} darkMode={darkMode} zoom={zoom} />
                   )}
 
                   {obj.type === 'text' && (
@@ -1319,31 +1355,33 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
                         }}
                         style={{
                           fontFamily: obj.fontFamily,
-                          fontSize: obj.fontSize,
+                          fontSize: obj.fontSize * zoom,
                           fontWeight: obj.fontWeight,
                           textAlign: obj.align,
                           lineHeight: obj.lineHeight,
+                          padding: 6 * zoom,
                           color:
                             darkMode && obj.color === '#0F172A'
                               ? '#F1F5F9'
                               : obj.color,
                         }}
-                        className="w-full h-full bg-white/90 dark:bg-slate-900/90 border border-blue-500 rounded p-1.5 resize outline-none"
+                        className="w-full h-full bg-white/90 dark:bg-slate-900/90 border border-blue-500 rounded resize outline-none"
                       />
                     ) : (
                       <div
                         style={{
                           fontFamily: obj.fontFamily,
-                          fontSize: obj.fontSize,
+                          fontSize: obj.fontSize * zoom,
                           fontWeight: obj.fontWeight,
                           textAlign: obj.align,
                           lineHeight: obj.lineHeight,
+                          padding: 4 * zoom,
                           color:
                             darkMode && obj.color === '#0F172A'
                               ? '#F1F5F9'
                               : obj.color,
                         }}
-                        className="w-full h-full p-1 whitespace-pre-wrap break-words"
+                        className="w-full h-full whitespace-pre-wrap break-words"
                       >
                         {obj.text}
                       </div>
@@ -1366,10 +1404,10 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
             {selectionBounds && (
               <div
                 style={{
-                  left: selectionBounds.x,
-                  top: selectionBounds.y,
-                  width: selectionBounds.width,
-                  height: selectionBounds.height,
+                  left: selectionBounds.x * zoom + objOffsetX,
+                  top: selectionBounds.y * zoom + objOffsetY,
+                  width: selectionBounds.width * zoom,
+                  height: selectionBounds.height * zoom,
                 }}
                 className="absolute border-2 border-dashed border-blue-600 bg-blue-500/5 pointer-events-none rounded"
               >
@@ -1394,6 +1432,18 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
 
                   {selectedStrokeIds.length > 0 && (
                     <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onInstantConvertText(selectedStrokeIds, selectionBounds);
+                          setSelectedStrokeIds([]);
+                        }}
+                        title="Instantly convert handwritten note to typed text"
+                        className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded whitespace-nowrap"
+                      >
+                        <Wand2 className="w-3.5 h-3.5" />
+                        Instant Text
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -1452,6 +1502,9 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
             <GeometryOverlay
               state={geometryState}
               zoom={zoom}
+              offsetX={objOffsetX}
+              offsetY={objOffsetY}
+              unit={stylusSettings.unit}
               onChange={onGeometryChange}
               onDrawCircleFromCompass={(cx, cy, r) => {
                 const circleObj: ShapeObject = {

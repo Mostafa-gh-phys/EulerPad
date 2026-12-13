@@ -12,11 +12,13 @@ import {LatexRenderer} from './LatexRenderer';
 interface PlotSvgRendererProps {
   plot: PlotObject;
   darkMode?: boolean;
+  zoom?: number;
 }
 
 export const PlotSvgRenderer: React.FC<PlotSvgRendererProps> = ({
   plot,
   darkMode = false,
+  zoom = 1,
 }) => {
   const padLeft = 44;
   const padRight = 20;
@@ -148,18 +150,21 @@ export const PlotSvgRenderer: React.FC<PlotSvgRendererProps> = ({
     >
       {/* Top title */}
       {plot.titleLatex && (
-        <div className="absolute top-1.5 left-0 right-0 flex justify-center pointer-events-none px-3">
+        <div
+          className="absolute left-0 right-0 flex justify-center pointer-events-none"
+          style={{top: 5 * zoom, paddingLeft: 12 * zoom, paddingRight: 12 * zoom}}
+        >
           {plot.titleLatex.includes('\\') ? (
             <LatexRenderer
               latex={plot.titleLatex}
               displayMode={false}
-              fontSize={12}
+              fontSize={12 * zoom}
               color={textFill}
             />
           ) : (
             <span
-              className="text-xs font-semibold truncate"
-              style={{color: textFill}}
+              className="font-semibold truncate"
+              style={{color: textFill, fontSize: 12 * zoom}}
             >
               {plot.titleLatex}
             </span>
@@ -320,14 +325,26 @@ export const PlotSvgRenderer: React.FC<PlotSvgRendererProps> = ({
       </svg>
 
       {/* Legend strip */}
-      <div className="absolute bottom-1 right-2 flex items-center gap-3 text-[11px] font-mono pointer-events-none">
+      <div
+        className="absolute flex items-center font-mono pointer-events-none"
+        style={{
+          bottom: 4 * zoom,
+          right: 8 * zoom,
+          gap: 10 * zoom,
+          fontSize: 11 * zoom,
+        }}
+      >
         {plot.functions
           .filter((f) => f.visible)
           .map((f) => (
-            <span key={f.id} className="flex items-center gap-1" style={{color: textFill}}>
+            <span key={f.id} className="flex items-center" style={{color: textFill, gap: 4 * zoom}}>
               <span
-                className="inline-block w-2.5 h-0.5"
-                style={{backgroundColor: f.color}}
+                className="inline-block"
+                style={{
+                  backgroundColor: f.color,
+                  width: 10 * zoom,
+                  height: Math.max(1.5, 2 * zoom),
+                }}
               />
               <span>{f.label || f.expression}</span>
             </span>

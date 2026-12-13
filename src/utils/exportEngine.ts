@@ -426,29 +426,48 @@ export async function importPdfAsPages(file: File): Promise<NotebookPage[]> {
   const pdf = await pdfjsLib.getDocument({data: buffer}).promise;
   const pages: NotebookPage[] = [];
 
-  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-    const pdfPage = await pdf.getPage(pageNum);
-    const viewport = pdfPage.getViewport({scale: 1.5});
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
-    const ctx = canvas.getContext('2d')!;
-    await pdfPage.render({canvasContext: ctx, viewport, canvas}).promise;
+  try {
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      const pdfPage = await pdf.getPage(pageNum);
+      try {
+        const viewport = pdfPage.getViewport({scale: 1.5});
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.min(2800, Math.round(viewport.width));
+        canvas.height = Math.min(3600, Math.round(viewport.height));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          await pdfPage.render({canvasContext: ctx, viewport, canvas}).promise;
+          const dataUrl = canvas.toDataURL('image/png');
+          const paper = createDefaultPaperConfig(
+            'blank',
+            'Custom',
+            viewport.width > viewport.height ? 'landscape' : 'portrait'
+          );
+          paper.width = Math.round(viewport.width / 1.5);
+          paper.height = Math.round(viewport.height / 1.5);
 
-    const dataUrl = canvas.toDataURL('image/png');
-    const paper = createDefaultPaperConfig('blank', 'Custom', viewport.width > viewport.height ? 'landscape' : 'portrait');
-    paper.width = Math.round(viewport.width / 1.5);
-    paper.height = Math.round(viewport.height / 1.5);
-
-    pages.push({
-      id: `page_pdf_${Date.now()}_${pageNum}`,
-      index: pageNum - 1,
-      paperConfig: paper,
-      strokes: [],
-      objects: [],
-      pdfBackgroundDataUrl: dataUrl,
-      bookmarkLabel: `PDF Page ${pageNum}`,
-    });
+          pages.push({
+            id: `page_pdf_${Date.now()}_${pageNum}`,
+            index: pageNum - 1,
+            paperConfig: paper,
+            strokes: [],
+            objects: [],
+            pdfBackgroundDataUrl: dataUrl,
+            bookmarkLabel: `PDF Page ${pageNum}`,
+          });
+        }
+        canvas.width = 0;
+        canvas.height = 0;
+      } finally {
+        pdfPage.cleanup();
+      }
+    }
+  } finally {
+    await pdf.cleanup();
+    const destroyable = pdf as unknown as {destroy?: () => Promise<void>};
+    if (typeof destroyable.destroy === 'function') {
+      await destroyable.destroy();
+    }
   }
 
   return pages;
@@ -464,6 +483,18 @@ export function exportNotebookNativeJson(notebook: NotebookDocument): void {
     type: 'application/json',
   });
   downloadBlob(blob, `${notebook.title.replace(/[^a-z0-9_-]+/gi, '_')}.eulerpad.json`);
+}
+
+export function exportLibraryBackupJson(notebooks: NotebookDocument[]): void {
+  const payload = {
+    format: 'eulerpad-library-v1',
+    exportedAt: new Date().toISOString(),
+    notebooks,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json',
+  });
+  downloadBlob(blob, `EulerPad_Library_Backup_${new Date().toISOString().slice(0, 10)}.eulerpad.json`);
 }
 
 export function serializeObjectClone(obj: CanvasObject, dx = 24, dy = 24): CanvasObject {

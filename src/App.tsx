@@ -22,10 +22,11 @@ import {
 } from './storage/indexedDb';
 import {createDefaultPaperConfig} from './utils/paperTemplates';
 import {useOnlineStatus} from './utils/pwa';
+import {isNightTheme, normalizeThemeMode} from './utils/themes';
+import {ErrorBoundary} from './components/ErrorBoundary';
 import {Dashboard} from './components/Dashboard';
 import {Workspace} from './components/Workspace';
 import {CalibrationModal} from './components/CalibrationModal';
-import {DocumentationModal} from './components/DocumentationModal';
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -41,11 +42,10 @@ export default function App() {
     Array<{notebookId: string; savedAt: number; snapshot: NotebookDocument}>
   >([]);
   const [showCalibration, setShowCalibration] = useState(false);
-  const [showDocs, setShowDocs] = useState(false);
 
   const isOnline = useOnlineStatus();
 
-  // Resolve effective darkMode boolean from theme + system preference
+  // Resolve effective darkMode boolean & theme id from theme + system preference
   const [systemDark, setSystemDark] = useState(
     typeof window !== 'undefined' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -58,13 +58,15 @@ export default function App() {
     return () => mq.removeEventListener('change', listener);
   }, []);
 
-  const darkMode = theme === 'dark' || (theme === 'system' && systemDark);
+  const darkMode = isNightTheme(theme, systemDark);
+  const resolvedThemeId = normalizeThemeMode(theme, systemDark);
 
   useEffect(() => {
     const root = document.documentElement;
     if (darkMode) root.classList.add('dark');
     else root.classList.remove('dark');
-  }, [darkMode]);
+    root.setAttribute('data-theme', resolvedThemeId);
+  }, [darkMode, resolvedThemeId]);
 
   // Initialize IndexedDB & recovery check
   useEffect(() => {
@@ -80,13 +82,18 @@ export default function App() {
         setFolders(data.folders);
         setSavedTemplates(data.templates);
         setTheme(data.prefs.theme);
-        setStylusSettings(data.prefs.stylus);
+        setStylusSettings({
+          ...DEFAULT_STYLUS_SETTINGS,
+          ...data.prefs.stylus,
+        });
         // Only show recovery snapshots that are newer than stored notebook
         const meaningfulRecs = recs.filter((r) => {
           const existing = data.notebooks.find((n) => n.id === r.notebookId);
           return !existing || r.savedAt > existing.updatedAt + 2000;
         });
         setRecoverySnapshots(meaningfulRecs);
+      } catch (err) {
+        console.error('Local workspace initialization error:', err);
       } finally {
         if (mounted) setLoading(false);
       }
@@ -98,7 +105,9 @@ export default function App() {
 
   const persistPrefs = useCallback(
     (nextTheme: ThemeMode, nextStylus: StylusSettings) => {
-      savePreferences({theme: nextTheme, stylus: nextStylus, seeded: true});
+      savePreferences({theme: nextTheme, stylus: nextStylus, seeded: true}).catch(
+        (err) => console.error('Failed to persist preferences:', err)
+      );
     },
     []
   );
@@ -121,11 +130,19 @@ export default function App() {
         : [nb, ...prev];
       return [...next].sort((a, b) => b.updatedAt - a.updatedAt);
     });
-    await saveNotebook(nb);
+    try {
+      await saveNotebook(nb);
+    } catch (err) {
+      console.error('Failed to save notebook to IndexedDB:', err);
+    }
   }, []);
 
   const handleSaveRecovery = useCallback(async (nb: NotebookDocument) => {
-    await saveRecoverySnapshot(nb);
+    try {
+      await saveRecoverySnapshot(nb);
+    } catch (err) {
+      console.error('Failed to save recovery snapshot:', err);
+    }
   }, []);
 
   const activeNotebook = notebooks.find((n) => n.id === activeNotebookId) ?? null;
@@ -139,16 +156,18 @@ export default function App() {
   }
 
   return (
-    <>
+    <ErrorBoundary onReset={() => setActiveNotebookId(null)}>
       {activeNotebook ? (
         <Workspace
           key={activeNotebook.id}
           notebook={activeNotebook}
           darkMode={darkMode}
+          systemDark={systemDark}
           theme={theme}
           stylusSettings={stylusSettings}
           savedTemplates={savedTemplates}
           onThemeChange={handleThemeChange}
+          onStylusChange={handleStylusChange}
           onBack={() => {
             clearRecoverySnapshot(activeNotebook.id);
             setActiveNotebookId(null);
@@ -172,8 +191,11 @@ export default function App() {
           notebooks={notebooks}
           folders={folders}
           theme={theme}
+          systemDark={systemDark}
+          stylusSettings={stylusSettings}
           recoverySnapshots={recoverySnapshots}
           onThemeChange={handleThemeChange}
+          onStylusChange={handleStylusChange}
           onOpenNotebook={(id) => setActiveNotebookId(id)}
           onCreateNotebook={async (opts) => {
             const now = Date.now();
@@ -208,6 +230,11 @@ export default function App() {
           onImportNotebook={async (nb) => {
             await handleSaveNotebook(nb);
             setActiveNotebookId(nb.id);
+          }}
+          onImportLibrary={async (nbs) => {
+            for (const nb of nbs) {
+              await handleSaveNotebook(nb);
+            }
           }}
           onDeleteNotebook={async (id) => {
             await deleteNotebookById(id);
@@ -277,8 +304,6 @@ export default function App() {
               prev.filter((r) => r.notebookId !== notebookId)
             );
           }}
-          onOpenCalibration={() => setShowCalibration(true)}
-          onOpenDocs={() => setShowDocs(true)}
         />
       )}
 
@@ -290,13 +315,11 @@ export default function App() {
         />
       )}
 
-      {showDocs && <DocumentationModal onClose={() => setShowDocs(false)} />}
-
       {!isOnline && (
         <div className="fixed bottom-4 left-4 z-50 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white shadow-lg">
           Offline Mode — Local IndexedDB &amp; KaTeX Active
         </div>
       )}
-    </>
+    </ErrorBoundary>
   );
 }
