@@ -28,16 +28,22 @@ void main() {
     expect(find.text('Setting and Guide'), findsWidgets);
 
     // Switch through File and Save and Setting and Guide tabs
-    await tester.tap(find.text('File and Save').first);
+    final fileTab = find.text('File and Save').first;
+    await tester.ensureVisible(fileTab);
+    await tester.tap(fileTab);
     await tester.pumpAndSettle();
     expect(find.text('Restore Backup (.json)'), findsOneWidget);
 
-    await tester.tap(find.text('Setting and Guide').first);
+    final settingsTab = find.text('Setting and Guide').first;
+    await tester.ensureVisible(settingsTab);
+    await tester.tap(settingsTab);
     await tester.pumpAndSettle();
     expect(find.text('Day and Night Themes'), findsOneWidget);
 
     // Return to Notebooks and create a new notebook to verify Workspace renders cleanly
-    await tester.tap(find.text('Notebooks').first);
+    final notebooksTab = find.text('Notebooks').first;
+    await tester.ensureVisible(notebooksTab);
+    await tester.tap(notebooksTab);
     await tester.pumpAndSettle();
     await tester.tap(find.text('New Notebook'));
     await tester.pumpAndSettle();

@@ -149,92 +149,90 @@ class _DashboardScreenState extends State<DashboardScreen> {
           children: [
             // Top bar with Computer Modern logo, separate PC & Tablet icons, and tabs
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 color: palette.surface,
                 border: Border(bottom: BorderSide(color: palette.border)),
               ),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  return Row(
-                    children: [
-                      const Icon(Icons.draw_rounded, size: 24),
-                      const SizedBox(width: 10),
-                      Text(
-                        'EulerPad',
-                        style: computerModernBrandStyle(color: palette.textPrimary, fontSize: 24),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              _NavTabButton(
-                                label: 'Notebooks',
-                                icon: Icons.menu_book_outlined,
-                                active: _tabIndex == 0,
-                                palette: palette,
-                                onTap: () => setState(() => _tabIndex = 0),
-                              ),
-                              const SizedBox(width: 8),
-                              _NavTabButton(
-                                label: 'File and Save',
-                                icon: Icons.folder_copy_outlined,
-                                active: _tabIndex == 1,
-                                palette: palette,
-                                onTap: () => setState(() => _tabIndex = 1),
-                              ),
-                              const SizedBox(width: 8),
-                              _NavTabButton(
-                                label: 'Setting and Guide',
-                                icon: Icons.tune_rounded,
-                                active: _tabIndex == 2,
-                                palette: palette,
-                                onTap: () => setState(() => _tabIndex = 2),
-                              ),
-                            ],
+              child: Row(
+                children: [
+                  const Icon(Icons.draw_rounded, size: 22),
+                  const SizedBox(width: 8),
+                  Text(
+                    'EulerPad',
+                    style: computerModernBrandStyle(color: palette.textPrimary, fontSize: 21),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _NavTabButton(
+                            label: 'Notebooks',
+                            icon: Icons.menu_book_outlined,
+                            active: _tabIndex == 0,
+                            palette: palette,
+                            onTap: () => setState(() => _tabIndex = 0),
                           ),
-                        ),
+                          const SizedBox(width: 4),
+                          _NavTabButton(
+                            label: 'File and Save',
+                            icon: Icons.folder_copy_outlined,
+                            active: _tabIndex == 1,
+                            palette: palette,
+                            onTap: () => setState(() => _tabIndex = 1),
+                          ),
+                          const SizedBox(width: 4),
+                          _NavTabButton(
+                            label: 'Setting and Guide',
+                            icon: Icons.tune_rounded,
+                            active: _tabIndex == 2,
+                            palette: palette,
+                            onTap: () => setState(() => _tabIndex = 2),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      // Separate PC (Laptop) and Tablet mode icons
-                      Tooltip(
-                        message: 'Laptop / PC Mode',
-                        child: IconButton.filledTonal(
-                          isSelected: widget.stylus.deviceMode == DeviceInputMode.pc,
-                          icon: const Icon(Icons.laptop_mac),
-                          onPressed: () {
-                            widget.onUpdateStylus(
-                              widget.stylus.copyWith(
-                                deviceMode: DeviceInputMode.pc,
-                                penOnlyMode: false,
-                                toolbarPosition: 'top',
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Tooltip(
-                        message: 'Tablet / Stylus Mode',
-                        child: IconButton.filledTonal(
-                          isSelected: widget.stylus.deviceMode == DeviceInputMode.tablet,
-                          icon: const Icon(Icons.tablet_mac),
-                          onPressed: () {
-                            widget.onUpdateStylus(
-                              widget.stylus.copyWith(
-                                deviceMode: DeviceInputMode.tablet,
-                                penOnlyMode: true,
-                                toolbarPosition: 'left',
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  );
-                },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // Separate PC (Laptop) and Tablet mode icons
+                  Tooltip(
+                    message: 'Laptop / PC Mode',
+                    child: IconButton.filledTonal(
+                      visualDensity: VisualDensity.compact,
+                      isSelected: widget.stylus.deviceMode == DeviceInputMode.pc,
+                      icon: const Icon(Icons.laptop_mac, size: 20),
+                      onPressed: () {
+                        widget.onUpdateStylus(
+                          widget.stylus.copyWith(
+                            deviceMode: DeviceInputMode.pc,
+                            penOnlyMode: false,
+                            toolbarPosition: 'top',
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: 'Tablet / Stylus Mode',
+                    child: IconButton.filledTonal(
+                      visualDensity: VisualDensity.compact,
+                      isSelected: widget.stylus.deviceMode == DeviceInputMode.tablet,
+                      icon: const Icon(Icons.tablet_mac, size: 20),
+                      onPressed: () {
+                        widget.onUpdateStylus(
+                          widget.stylus.copyWith(
+                            deviceMode: DeviceInputMode.tablet,
+                            penOnlyMode: true,
+                            toolbarPosition: 'left',
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
             ),
 
@@ -332,16 +330,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     itemBuilder: (context, idx) {
                       final nb = filtered[idx];
                       final strokeCount = nb.pages.fold<int>(0, (s, p) => s + p.strokes.length);
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () => widget.onOpenNotebook(nb),
-                        child: Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: palette.surface,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: palette.border),
-                          ),
+                      return Material(
+                        color: palette.surface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(color: palette.border),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => widget.onOpenNotebook(nb),
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -403,7 +402,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ],
                           ),
                         ),
-                      );
+                      ),
+                    );
                     },
                   ),
           ),
@@ -696,27 +696,29 @@ class _NavTabButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return Material(
+      color: active ? palette.accent.withValues(alpha: 0.12) : Colors.transparent,
       borderRadius: BorderRadius.circular(10),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: active ? palette.accent.withValues(alpha: 0.12) : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: active ? palette.accent : palette.textMuted),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                color: active ? palette.accent : palette.textPrimary,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 17, color: active ? palette.accent : palette.textMuted),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  color: active ? palette.accent : palette.textPrimary,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -779,20 +781,23 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: palette.surface,
+    return Material(
+      color: palette.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: palette.border),
+        side: BorderSide(color: palette.border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: palette.textPrimary)),
-          const SizedBox(height: 14),
-          child,
-        ],
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: palette.textPrimary)),
+            const SizedBox(height: 14),
+            child,
+          ],
+        ),
       ),
     );
   }
