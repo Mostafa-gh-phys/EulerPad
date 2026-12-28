@@ -29,7 +29,7 @@ jobs:
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libsqlite3-dev desktop-file-utils fuse libfuse2 wget
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libsqlite3-dev desktop-file-utils wget
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -59,12 +59,12 @@ jobs:
 
       - name: Package EulerPad Linux AppImage
         run: |
-          mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps
+          mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/512x512/apps
           cp -r native_app/flutter_app/build/linux/x64/release/bundle/* AppDir/usr/bin/
           if [ -f public/pwa-512x512.png ]; then
             cp public/pwa-512x512.png AppDir/eulerpad.png
             cp public/pwa-512x512.png AppDir/.DirIcon
-            cp public/pwa-512x512.png AppDir/usr/share/icons/hicolor/256x256/apps/eulerpad.png
+            cp public/pwa-512x512.png AppDir/usr/share/icons/hicolor/512x512/apps/eulerpad.png
           fi
           cat << 'EOF' > AppDir/AppRun
           #!/bin/bash

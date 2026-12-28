@@ -601,70 +601,85 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  IconButton(
-                    icon: const Icon(Icons.undo, size: 20),
-                    tooltip: 'Undo',
-                    onPressed: _undoStack.isEmpty ? null : _undo,
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.redo, size: 20),
-                    tooltip: 'Redo',
-                    onPressed: _redoStack.isEmpty ? null : _redo,
-                  ),
-                  const Spacer(),
-                  // Separate PC and Tablet buttons
-                  IconButton.filledTonal(
-                    tooltip: 'Laptop / PC Mode',
-                    isSelected: widget.stylus.deviceMode == DeviceInputMode.pc,
-                    icon: const Icon(Icons.laptop_mac, size: 18),
-                    onPressed: () => widget.onUpdateStylus(
-                      widget.stylus.copyWith(
-                        deviceMode: DeviceInputMode.pc,
-                        penOnlyMode: false,
-                        toolbarPosition: 'top',
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.undo, size: 20),
+                              tooltip: 'Undo',
+                              onPressed: _undoStack.isEmpty ? null : _undo,
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.redo, size: 20),
+                              tooltip: 'Redo',
+                              onPressed: _redoStack.isEmpty ? null : _redo,
+                            ),
+                            const SizedBox(width: 8),
+                            IconButton.filledTonal(
+                              tooltip: 'Laptop / PC Mode',
+                              isSelected: widget.stylus.deviceMode == DeviceInputMode.pc,
+                              icon: const Icon(Icons.laptop_mac, size: 18),
+                              onPressed: () => widget.onUpdateStylus(
+                                widget.stylus.copyWith(
+                                  deviceMode: DeviceInputMode.pc,
+                                  penOnlyMode: false,
+                                  toolbarPosition: 'top',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            IconButton.filledTonal(
+                              tooltip: 'Tablet / Stylus Mode',
+                              isSelected: widget.stylus.deviceMode == DeviceInputMode.tablet,
+                              icon: const Icon(Icons.tablet_mac, size: 18),
+                              onPressed: () => widget.onUpdateStylus(
+                                widget.stylus.copyWith(
+                                  deviceMode: DeviceInputMode.tablet,
+                                  penOnlyMode: true,
+                                  toolbarPosition: 'left',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            IconButton(
+                              icon: const Icon(Icons.zoom_out, size: 18),
+                              onPressed: () =>
+                                  setState(() => _zoom = math.max(0.4, _zoom - 0.15)),
+                            ),
+                            Text('${(_zoom * 100).round()}%',
+                                style: const TextStyle(fontSize: 12)),
+                            IconButton(
+                              icon: const Icon(Icons.zoom_in, size: 18),
+                              onPressed: () =>
+                                  setState(() => _zoom = math.min(4.0, _zoom + 0.15)),
+                            ),
+                            const SizedBox(width: 6),
+                            OutlinedButton.icon(
+                              onPressed: () => _convertSelectedOrAllStrokes(domain: 'text'),
+                              icon: const Icon(Icons.auto_fix_high, size: 16),
+                              label: const Text('HWR Convert'),
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              icon: const Icon(Icons.grid_on_outlined),
+                              tooltip: 'Paper Settings',
+                              onPressed: _openPaperSettingsModal,
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.ios_share_outlined),
+                              tooltip: 'Export PDF / JSON',
+                              onPressed: _openExportModal,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  IconButton.filledTonal(
-                    tooltip: 'Tablet / Stylus Mode',
-                    isSelected: widget.stylus.deviceMode == DeviceInputMode.tablet,
-                    icon: const Icon(Icons.tablet_mac, size: 18),
-                    onPressed: () => widget.onUpdateStylus(
-                      widget.stylus.copyWith(
-                        deviceMode: DeviceInputMode.tablet,
-                        penOnlyMode: true,
-                        toolbarPosition: 'left',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  IconButton(
-                    icon: const Icon(Icons.zoom_out, size: 18),
-                    onPressed: () => setState(() => _zoom = math.max(0.4, _zoom - 0.15)),
-                  ),
-                  Text('${(_zoom * 100).round()}%', style: const TextStyle(fontSize: 12)),
-                  IconButton(
-                    icon: const Icon(Icons.zoom_in, size: 18),
-                    onPressed: () => setState(() => _zoom = math.min(4.0, _zoom + 0.15)),
-                  ),
-                  const SizedBox(width: 6),
-                  OutlinedButton.icon(
-                    onPressed: () => _convertSelectedOrAllStrokes(domain: 'text'),
-                    icon: const Icon(Icons.auto_fix_high, size: 16),
-                    label: const Text('HWR Convert'),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton(
-                    icon: const Icon(Icons.grid_on_outlined),
-                    tooltip: 'Paper Settings',
-                    onPressed: _openPaperSettingsModal,
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.ios_share_outlined),
-                    tooltip: 'Export PDF / JSON',
-                    onPressed: _openExportModal,
                   ),
                 ],
               ),

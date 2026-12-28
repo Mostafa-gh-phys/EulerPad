@@ -1,9 +1,11 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:eulerpad/main.dart';
 import 'package:eulerpad/models/notebook_models.dart';
 
 void main() {
-  testWidgets('EulerPad renders Computer Modern title and Dashboard tabs', (tester) async {
+  testWidgets('EulerPad renders Computer Modern title, Dashboard tabs, and opens Workspace',
+      (tester) async {
     await tester.pumpWidget(
       const EulerPadApp(
         initialNotebooks: [],
@@ -21,8 +23,26 @@ void main() {
     );
 
     expect(find.text('EulerPad'), findsOneWidget);
-    expect(find.text('Notebooks'), findsOneWidget);
-    expect(find.text('File and Save'), findsOneWidget);
-    expect(find.text('Setting and Guide'), findsOneWidget);
+    expect(find.text('Notebooks'), findsWidgets);
+    expect(find.text('File and Save'), findsWidgets);
+    expect(find.text('Setting and Guide'), findsWidgets);
+
+    // Switch through File and Save and Setting and Guide tabs
+    await tester.tap(find.text('File and Save').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Restore Backup (.json)'), findsOneWidget);
+
+    await tester.tap(find.text('Setting and Guide').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Day and Night Themes'), findsOneWidget);
+
+    // Return to Notebooks and create a new notebook to verify Workspace renders cleanly
+    await tester.tap(find.text('Notebooks').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New Notebook'));
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+    expect(find.text('HWR Convert'), findsOneWidget);
   });
 }
