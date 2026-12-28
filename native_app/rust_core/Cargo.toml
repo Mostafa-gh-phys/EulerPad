@@ -1,0 +1,24 @@
+[package]
+name = "eulerpad_core"
+version = "0.2.0"
+edition = "2021"
+description = "Pure Rust ink engine, math evaluator, SQLite store, and offline ONNX handwriting recognition core for EulerPad."
+
+[lib]
+name = "eulerpad_core"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+ort = { version = "2.0.0-rc.9", default-features = false, features = ["ndarray", "download-binaries"] }
+ndarray = "0.16"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
