@@ -164,31 +164,40 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         'EulerPad',
                         style: computerModernBrandStyle(color: palette.textPrimary, fontSize: 24),
                       ),
-                      const SizedBox(width: 24),
-                      _NavTabButton(
-                        label: 'Notebooks',
-                        icon: Icons.menu_book_outlined,
-                        active: _tabIndex == 0,
-                        palette: palette,
-                        onTap: () => setState(() => _tabIndex = 0),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              _NavTabButton(
+                                label: 'Notebooks',
+                                icon: Icons.menu_book_outlined,
+                                active: _tabIndex == 0,
+                                palette: palette,
+                                onTap: () => setState(() => _tabIndex = 0),
+                              ),
+                              const SizedBox(width: 8),
+                              _NavTabButton(
+                                label: 'File and Save',
+                                icon: Icons.folder_copy_outlined,
+                                active: _tabIndex == 1,
+                                palette: palette,
+                                onTap: () => setState(() => _tabIndex = 1),
+                              ),
+                              const SizedBox(width: 8),
+                              _NavTabButton(
+                                label: 'Setting and Guide',
+                                icon: Icons.tune_rounded,
+                                active: _tabIndex == 2,
+                                palette: palette,
+                                onTap: () => setState(() => _tabIndex = 2),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                      const SizedBox(width: 8),
-                      _NavTabButton(
-                        label: 'File and Save',
-                        icon: Icons.folder_copy_outlined,
-                        active: _tabIndex == 1,
-                        palette: palette,
-                        onTap: () => setState(() => _tabIndex = 1),
-                      ),
-                      const SizedBox(width: 8),
-                      _NavTabButton(
-                        label: 'Setting and Guide',
-                        icon: Icons.tune_rounded,
-                        active: _tabIndex == 2,
-                        palette: palette,
-                        onTap: () => setState(() => _tabIndex = 2),
-                      ),
-                      const Spacer(),
+                      const SizedBox(width: 12),
                       // Separate PC (Laptop) and Tablet mode icons
                       Tooltip(
                         message: 'Laptop / PC Mode',
@@ -254,24 +263,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
         children: [
           Row(
             children: [
-              SizedBox(
-                width: 320,
-                child: TextField(
-                  onChanged: (v) => setState(() => _search = v),
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    hintText: 'Search notebooks...',
-                    filled: true,
-                    fillColor: palette.surface,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: palette.border),
+              Expanded(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: TextField(
+                    onChanged: (v) => setState(() => _search = v),
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      hintText: 'Search notebooks...',
+                      filled: true,
+                      fillColor: palette.surface,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide(color: palette.border),
+                      ),
                     ),
                   ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 12),
               FilledButton.icon(
                 onPressed: () => _createDoc(mode: 'notebook'),
                 icon: const Icon(Icons.add),
@@ -626,13 +637,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
                 children: [
                   Chip(
                     avatar: const Icon(Icons.memory, size: 16),
                     label: Text('Active Backend: ${status.activeBackend}'),
                   ),
-                  const SizedBox(width: 10),
                   Chip(
                     label: Text(
                       NativeBridge.instance.isNativeLoaded

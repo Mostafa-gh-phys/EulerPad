@@ -589,12 +589,16 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     tooltip: 'Dashboard',
                     onPressed: widget.onBack,
                   ),
-                  Text(
-                    _doc.title,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
-                      color: palette.textPrimary,
+                  Flexible(
+                    child: Text(
+                      _doc.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                        color: palette.textPrimary,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -756,7 +760,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           ),
         );
       }),
-      vertical ? const Divider(width: 24) : const VerticalDivider(width: 16),
+      vertical ? const Divider(height: 24) : const VerticalDivider(width: 16),
       ...colors.map((c) {
         final selected = _penColor == c;
         return GestureDetector(
