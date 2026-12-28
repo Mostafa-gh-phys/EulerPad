@@ -112,9 +112,10 @@ jobs:
       - name: Build Flutter Windows Release
         working-directory: native_app/flutter_app
         run: |
-          flutter create --platforms=windows --project-name=eulerpad .
-          flutter pub get
-          flutter build windows --release --build-name=${{ github.event.inputs.version }}
+          flutter create --platforms=windows --project-name=eulerpad . ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter pub get ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter test ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter build windows --release --build-name=${{ github.event.inputs.version }} ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item ..\rust_core\target\release\*.dll build\windows\x64\runner\Release\ -Force
 
       - uses: actions/upload-artifact@v4

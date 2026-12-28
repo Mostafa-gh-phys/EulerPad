@@ -76,8 +76,10 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
       final tx = current.storage[12];
       final ty = current.storage[13];
       _transformCtrl.value = Matrix4.identity()
-        ..translateByDouble(tx, ty, 0, 1)
-        ..scaleByDouble(widget.zoom, widget.zoom, 1, 1);
+        ..setEntry(0, 0, widget.zoom)
+        ..setEntry(1, 1, widget.zoom)
+        ..setEntry(0, 3, tx)
+        ..setEntry(1, 3, ty);
     }
   }
 
