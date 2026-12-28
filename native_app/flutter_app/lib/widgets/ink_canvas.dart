@@ -343,16 +343,16 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
 
     return InteractiveViewer(
       transformationController: _transformCtrl,
+      constrained: false,
       minScale: 0.35,
       maxScale: 4.5,
       panEnabled: panEnabled,
       scaleEnabled: true,
       boundaryMargin: const EdgeInsets.all(240),
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Listener(
-            behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
             onPointerDown: _onPointerDown,
             onPointerMove: _onPointerMove,
             onPointerUp: _onPointerUp,
@@ -468,7 +468,6 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
             ),
           ),
         ),
-      ),
     );
   }
 
