@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use image::{imageops::FilterType, GrayImage, Luma, Rgb, RgbImage};
+use ort::environment::Environment;
 use ort::session::{builder::GraphOptimizationLevel, Session, SessionInputValue};
 use ort::value::Tensor;
 
@@ -21,6 +22,7 @@ pub struct HwrModelStatus {
 
 pub struct OfflineHwrEngine {
     models_dir: PathBuf,
+    env: Option<Environment>,
     paddle_session: Option<Session>,
     paddle_vocab: Vec<String>,
     trocr_encoder: Option<Session>,
@@ -34,8 +36,10 @@ pub struct OfflineHwrEngine {
 impl OfflineHwrEngine {
     pub fn new(models_dir: impl AsRef<Path>) -> Self {
         let dir = models_dir.as_ref().to_path_buf();
+        let env = ort::init().with_name("eulerpad").build().ok();
         let mut engine = Self {
-            models_dir: dir.clone(),
+            models_dir: dir,
+            env,
             paddle_session: None,
             paddle_vocab: Vec::new(),
             trocr_encoder: None,
@@ -50,11 +54,15 @@ impl OfflineHwrEngine {
     }
 
     pub fn reload_models(&mut self) {
+        let Some(env) = self.env.as_ref() else {
+            return;
+        };
+
         let paddle_onnx = self.models_dir.join("en_PP-OCRv4_rec_infer.onnx");
         let paddle_dict = self.models_dir.join("en_dict.txt");
         if paddle_onnx.is_file() && paddle_dict.is_file() {
             if let (Ok(sess), Ok(dict_raw)) = (
-                Self::load_session(&paddle_onnx),
+                Self::load_session(env, &paddle_onnx),
                 fs::read_to_string(&paddle_dict),
             ) {
                 let mut vocab = vec!["".to_string()]; // index 0 = CTC blank
@@ -72,8 +80,8 @@ impl OfflineHwrEngine {
         let trocr_tok = self.models_dir.join("trocr_tokenizer.json");
         if trocr_enc.is_file() && trocr_dec.is_file() && trocr_tok.is_file() {
             if let (Ok(enc), Ok(dec), Ok(tok)) = (
-                Self::load_session(&trocr_enc),
-                Self::load_session(&trocr_dec),
+                Self::load_session(env, &trocr_enc),
+                Self::load_session(env, &trocr_dec),
                 Self::load_hf_tokenizer_vocab(&trocr_tok),
             ) {
                 self.trocr_encoder = Some(enc);
@@ -87,8 +95,8 @@ impl OfflineHwrEngine {
         let latex_tok = self.models_dir.join("latex_tokenizer.json");
         if latex_enc.is_file() && latex_dec.is_file() && latex_tok.is_file() {
             if let (Ok(enc), Ok(dec), Ok(tok)) = (
-                Self::load_session(&latex_enc),
-                Self::load_session(&latex_dec),
+                Self::load_session(env, &latex_enc),
+                Self::load_session(env, &latex_dec),
                 Self::load_hf_tokenizer_vocab(&latex_tok),
             ) {
                 self.latex_encoder = Some(enc);
@@ -125,8 +133,8 @@ impl OfflineHwrEngine {
         }
     }
 
-    fn load_session(path: &Path) -> Result<Session, String> {
-        Session::builder()
+    fn load_session(env: &Environment, path: &Path) -> Result<Session, String> {
+        Session::builder(env)
             .map_err(|e| e.to_string())?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| e.to_string())?

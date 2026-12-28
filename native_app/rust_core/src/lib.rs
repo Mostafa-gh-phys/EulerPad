@@ -14,7 +14,7 @@ mod tests {
     };
     use crate::math_eval::{eval_math_expression, sample_cartesian};
     use crate::models::{
-        BoundingBox, InkPoint, InkStroke, LineStyle, MeasurementUnit, PaperConfig, PenToolType,
+        InkPoint, InkStroke, LineStyle, MeasurementUnit, PaperConfig, PenToolType,
         PressureCurvePreset, StylusSettings, ThemeId,
     };
     use crate::storage::LocalStore;
