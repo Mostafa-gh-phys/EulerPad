@@ -61,9 +61,10 @@ jobs:
         run: |
           mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps
           cp -r native_app/flutter_app/build/linux/x64/release/bundle/* AppDir/usr/bin/
-          if [ -f public/icon-512.png ]; then
-            cp public/icon-512.png AppDir/eulerpad.png
-            cp public/icon-512.png AppDir/usr/share/icons/hicolor/256x256/apps/eulerpad.png
+          if [ -f public/pwa-512x512.png ]; then
+            cp public/pwa-512x512.png AppDir/eulerpad.png
+            cp public/pwa-512x512.png AppDir/.DirIcon
+            cp public/pwa-512x512.png AppDir/usr/share/icons/hicolor/256x256/apps/eulerpad.png
           fi
           cat << 'EOF' > AppDir/AppRun
           #!/bin/bash
@@ -114,7 +115,7 @@ jobs:
           flutter create --platforms=windows --project-name=eulerpad .
           flutter pub get
           flutter build windows --release --build-name=${{ github.event.inputs.version }}
-          copy ..\rust_core\target\release\eulerpad_core.dll build\windows\x64\runner\Release\
+          Copy-Item ..\rust_core\target\release\*.dll build\windows\x64\runner\Release\ -Force
 
       - uses: actions/upload-artifact@v4
         with:

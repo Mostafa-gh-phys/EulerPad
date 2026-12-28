@@ -2,8 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use image::{imageops::FilterType, GrayImage, Luma, Rgb, RgbImage};
-use ndarray::{Array4, IxDyn};
-use ort::session::{builder::GraphOptimizationLevel, Session};
+use ort::session::{builder::GraphOptimizationLevel, Session, SessionInputValue};
 use ort::value::Tensor;
 
 use crate::ink_engine::compute_stroke_width;
@@ -250,18 +249,22 @@ impl OfflineHwrEngine {
     fn run_paddle_line(&mut self, img: &RgbImage) -> Result<String, String> {
         let session = self.paddle_session.as_mut().ok_or("No Paddle session")?;
         let (w, h) = img.dimensions();
-        let mut input = Array4::<f32>::zeros((1, 3, h as usize, w as usize));
-        for y in 0..h as usize {
-            for x in 0..w as usize {
+        let uw = w as usize;
+        let uh = h as usize;
+        let plane = uh * uw;
+        let mut input = vec![0.0f32; 3 * plane];
+        for y in 0..uh {
+            for x in 0..uw {
                 let p = img.get_pixel(x as u32, y as u32);
-                input[[0, 0, y, x]] = (p[0] as f32 / 255.0 - 0.5) / 0.5;
-                input[[0, 1, y, x]] = (p[1] as f32 / 255.0 - 0.5) / 0.5;
-                input[[0, 2, y, x]] = (p[2] as f32 / 255.0 - 0.5) / 0.5;
+                let idx = y * uw + x;
+                input[idx] = (p[0] as f32 / 255.0 - 0.5) / 0.5;
+                input[plane + idx] = (p[1] as f32 / 255.0 - 0.5) / 0.5;
+                input[2 * plane + idx] = (p[2] as f32 / 255.0 - 0.5) / 0.5;
             }
         }
-        let tensor = Tensor::from_array(input).map_err(|e| e.to_string())?;
+        let tensor = Tensor::from_array(([1usize, 3, uh, uw], input)).map_err(|e| e.to_string())?;
         let outputs = session
-            .run(ort::inputs![tensor])
+            .run([SessionInputValue::from(tensor)])
             .map_err(|e| e.to_string())?;
         let (shape, data) = outputs[0]
             .try_extract_tensor::<f32>()
@@ -296,37 +299,43 @@ impl OfflineHwrEngine {
 
     fn run_trocr_line(&mut self, img: &RgbImage) -> Result<String, String> {
         let (w, h) = img.dimensions();
-        let mut pixels = Array4::<f32>::zeros((1, 3, h as usize, w as usize));
-        for y in 0..h as usize {
-            for x in 0..w as usize {
+        let uw = w as usize;
+        let uh = h as usize;
+        let plane = uh * uw;
+        let mut pixels = vec![0.0f32; 3 * plane];
+        for y in 0..uh {
+            for x in 0..uw {
                 let p = img.get_pixel(x as u32, y as u32);
-                pixels[[0, 0, y, x]] = (p[0] as f32 / 255.0 - 0.5) / 0.5;
-                pixels[[0, 1, y, x]] = (p[1] as f32 / 255.0 - 0.5) / 0.5;
-                pixels[[0, 2, y, x]] = (p[2] as f32 / 255.0 - 0.5) / 0.5;
+                let idx = y * uw + x;
+                pixels[idx] = (p[0] as f32 / 255.0 - 0.5) / 0.5;
+                pixels[plane + idx] = (p[1] as f32 / 255.0 - 0.5) / 0.5;
+                pixels[2 * plane + idx] = (p[2] as f32 / 255.0 - 0.5) / 0.5;
             }
         }
-        let enc_tensor = Tensor::from_array(pixels).map_err(|e| e.to_string())?;
+        let enc_tensor = Tensor::from_array(([1usize, 3, uh, uw], pixels)).map_err(|e| e.to_string())?;
         let encoder = self.trocr_encoder.as_mut().ok_or("No TrOCR encoder")?;
         let enc_out = encoder
-            .run(ort::inputs![enc_tensor])
+            .run([SessionInputValue::from(enc_tensor)])
             .map_err(|e| e.to_string())?;
         let (enc_shape, enc_data) = enc_out[0]
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
         let enc_dims: Vec<usize> = enc_shape.iter().map(|&d| d as usize).collect();
-        let enc_hidden = ndarray::ArrayD::from_shape_vec(IxDyn(&enc_dims), enc_data.to_vec())
-            .map_err(|e| e.to_string())?;
+        let enc_hidden = enc_data.to_vec();
 
         // Greedy autoregressive decode (EOS = 2, BOS = 2 in RoBERTa-base TrOCR decoder)
         let decoder = self.trocr_decoder.as_mut().ok_or("No TrOCR decoder")?;
         let mut token_ids: Vec<i64> = vec![2];
         for _step in 0..48 {
-            let ids_arr = ndarray::Array2::from_shape_vec((1, token_ids.len()), token_ids.clone())
+            let ids_tensor = Tensor::from_array(([1usize, token_ids.len()], token_ids.clone()))
                 .map_err(|e| e.to_string())?;
-            let ids_tensor = Tensor::from_array(ids_arr).map_err(|e| e.to_string())?;
-            let hidden_tensor = Tensor::from_array(enc_hidden.clone()).map_err(|e| e.to_string())?;
+            let hidden_tensor = Tensor::from_array((enc_dims.clone(), enc_hidden.clone()))
+                .map_err(|e| e.to_string())?;
             let dec_out = decoder
-                .run(ort::inputs![ids_tensor, hidden_tensor])
+                .run([
+                    SessionInputValue::from(ids_tensor),
+                    SessionInputValue::from(hidden_tensor),
+                ])
                 .map_err(|e| e.to_string())?;
             let (logits_shape, logits) = dec_out[0]
                 .try_extract_tensor::<f32>()
@@ -365,35 +374,39 @@ impl OfflineHwrEngine {
 
     fn run_rapid_latex(&mut self, img: &RgbImage) -> Result<String, String> {
         let (w, h) = img.dimensions();
-        let mut pixels = Array4::<f32>::zeros((1, 1, h as usize, w as usize));
-        for y in 0..h as usize {
-            for x in 0..w as usize {
+        let uw = w as usize;
+        let uh = h as usize;
+        let mut pixels = vec![0.0f32; uh * uw];
+        for y in 0..uh {
+            for x in 0..uw {
                 let p = img.get_pixel(x as u32, y as u32);
                 let luma = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0;
-                pixels[[0, 0, y, x]] = (luma - 0.7931) / 0.1738;
+                pixels[y * uw + x] = (luma - 0.7931) / 0.1738;
             }
         }
-        let enc_tensor = Tensor::from_array(pixels).map_err(|e| e.to_string())?;
+        let enc_tensor = Tensor::from_array(([1usize, 1, uh, uw], pixels)).map_err(|e| e.to_string())?;
         let encoder = self.latex_encoder.as_mut().ok_or("No LaTeX encoder")?;
         let enc_out = encoder
-            .run(ort::inputs![enc_tensor])
+            .run([SessionInputValue::from(enc_tensor)])
             .map_err(|e| e.to_string())?;
         let (enc_shape, enc_data) = enc_out[0]
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
         let enc_dims: Vec<usize> = enc_shape.iter().map(|&d| d as usize).collect();
-        let enc_hidden = ndarray::ArrayD::from_shape_vec(IxDyn(&enc_dims), enc_data.to_vec())
-            .map_err(|e| e.to_string())?;
+        let enc_hidden = enc_data.to_vec();
 
         let decoder = self.latex_decoder.as_mut().ok_or("No LaTeX decoder")?;
         let mut token_ids: Vec<i64> = vec![1]; // BOS = 1, EOS = 2
         for _step in 0..64 {
-            let ids_arr = ndarray::Array2::from_shape_vec((1, token_ids.len()), token_ids.clone())
+            let ids_tensor = Tensor::from_array(([1usize, token_ids.len()], token_ids.clone()))
                 .map_err(|e| e.to_string())?;
-            let ids_tensor = Tensor::from_array(ids_arr).map_err(|e| e.to_string())?;
-            let hidden_tensor = Tensor::from_array(enc_hidden.clone()).map_err(|e| e.to_string())?;
+            let hidden_tensor = Tensor::from_array((enc_dims.clone(), enc_hidden.clone()))
+                .map_err(|e| e.to_string())?;
             let dec_out = decoder
-                .run(ort::inputs![ids_tensor, hidden_tensor])
+                .run([
+                    SessionInputValue::from(ids_tensor),
+                    SessionInputValue::from(hidden_tensor),
+                ])
                 .map_err(|e| e.to_string())?;
             let (logits_shape, logits) = dec_out[0]
                 .try_extract_tensor::<f32>()
