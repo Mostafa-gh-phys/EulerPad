@@ -94,6 +94,8 @@ mod tests {
             grid_spacing: 24.0,
             grid_opacity: 0.5,
             show_margins: true,
+            page_mode: "paper".to_string(),
+            margin_left: 68.0,
         };
         let doc = models::NotebookDocument {
             id: "nb_1".to_string(),

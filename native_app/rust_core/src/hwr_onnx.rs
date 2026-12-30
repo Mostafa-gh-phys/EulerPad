@@ -302,7 +302,7 @@ impl OfflineHwrEngine {
         let input_name = session
             .inputs()
             .first()
-            .map(|i| i.name.clone())
+            .map(|i| i.name().to_string())
             .unwrap_or_else(|| "x".to_string());
 
         let (w, h) = img.dimensions();
@@ -321,7 +321,7 @@ impl OfflineHwrEngine {
             }
         }
         let tensor = Tensor::from_array(([1usize, 3, uh, uw], input)).map_err(|e| e.to_string())?;
-        let session_inputs = inputs![input_name.as_str() => tensor].map_err(|e| e.to_string())?;
+        let session_inputs = inputs![input_name.as_str() => tensor];
         let outputs = session.run(session_inputs).map_err(|e| e.to_string())?;
         let (shape, data) = outputs[0]
             .try_extract_tensor::<f32>()
@@ -374,9 +374,9 @@ impl OfflineHwrEngine {
         let enc_in_name = encoder
             .inputs()
             .first()
-            .map(|i| i.name.clone())
+            .map(|i| i.name().to_string())
             .unwrap_or_else(|| "pixel_values".to_string());
-        let enc_inputs = inputs![enc_in_name.as_str() => enc_tensor].map_err(|e| e.to_string())?;
+        let enc_inputs = inputs![enc_in_name.as_str() => enc_tensor];
         let enc_out = encoder.run(enc_inputs).map_err(|e| e.to_string())?;
         let (enc_shape, enc_data) = enc_out[0]
             .try_extract_tensor::<f32>()
@@ -387,7 +387,7 @@ impl OfflineHwrEngine {
 
         // Greedy autoregressive decode (decoder_start_token_id = 2, eos = 2)
         let decoder = self.trocr_decoder.as_mut().ok_or("No TrOCR decoder")?;
-        let dec_input_names: Vec<String> = decoder.inputs().iter().map(|i| i.name.clone()).collect();
+        let dec_input_names: Vec<String> = decoder.inputs().iter().map(|i| i.name().to_string()).collect();
         let needs_mask = dec_input_names.iter().any(|n| n == "encoder_attention_mask");
 
         let mut token_ids: Vec<i64> = vec![2];
@@ -404,13 +404,11 @@ impl OfflineHwrEngine {
                     "encoder_hidden_states" => hidden_tensor,
                     "encoder_attention_mask" => mask_tensor,
                 ]
-                .map_err(|e| e.to_string())?
             } else {
                 inputs![
                     "input_ids" => ids_tensor,
                     "encoder_hidden_states" => hidden_tensor,
                 ]
-                .map_err(|e| e.to_string())?
             };
 
             let dec_out = decoder.run(dec_inputs).map_err(|e| e.to_string())?;
@@ -466,9 +464,9 @@ impl OfflineHwrEngine {
         let enc_in_name = encoder
             .inputs()
             .first()
-            .map(|i| i.name.clone())
+            .map(|i| i.name().to_string())
             .unwrap_or_else(|| "input".to_string());
-        let enc_inputs = inputs![enc_in_name.as_str() => enc_tensor].map_err(|e| e.to_string())?;
+        let enc_inputs = inputs![enc_in_name.as_str() => enc_tensor];
         let enc_out = encoder.run(enc_inputs).map_err(|e| e.to_string())?;
         let (enc_shape, enc_data) = enc_out[0]
             .try_extract_tensor::<f32>()
@@ -477,7 +475,7 @@ impl OfflineHwrEngine {
         let enc_hidden = enc_data.to_vec();
 
         let decoder = self.latex_decoder.as_mut().ok_or("No LaTeX decoder")?;
-        let dec_names: Vec<String> = decoder.inputs().iter().map(|i| i.name.clone()).collect();
+        let dec_names: Vec<String> = decoder.inputs().iter().map(|i| i.name().to_string()).collect();
         let seq_name = dec_names.first().cloned().unwrap_or_else(|| "input_seq".to_string());
         let ctx_name = dec_names.get(1).cloned().unwrap_or_else(|| "input_context".to_string());
 
@@ -490,8 +488,7 @@ impl OfflineHwrEngine {
             let dec_inputs = inputs![
                 seq_name.as_str() => ids_tensor,
                 ctx_name.as_str() => hidden_tensor,
-            ]
-            .map_err(|e| e.to_string())?;
+            ];
             let dec_out = decoder.run(dec_inputs).map_err(|e| e.to_string())?;
             let (logits_shape, logits) = dec_out[0]
                 .try_extract_tensor::<f32>()
