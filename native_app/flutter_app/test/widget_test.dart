@@ -4,7 +4,8 @@ import 'package:eulerpad/main.dart';
 import 'package:eulerpad/models/notebook_models.dart';
 
 void main() {
-  testWidgets('EulerPad renders Computer Modern title, Dashboard tabs, and opens Workspace',
+  testWidgets(
+      'EulerPad renders Computer Modern title, Dashboard tabs, Workspace zoom/paper settings, and HWR controls',
       (tester) async {
     await tester.pumpWidget(
       const EulerPadApp(
@@ -13,11 +14,11 @@ void main() {
         initialStylus: StylusSettings(),
         initialHwrStatus: HwrStatus(
           modelsDir: '/tmp/models',
-          paddleOcrReady: false,
-          trocrInt8Ready: false,
+          paddleOcrReady: true,
+          trocrInt8Ready: true,
           rapidLatexReady: false,
-          activeBackend: 'Rust Geometric Fallback',
-          estimatedSizeMb: 0,
+          activeBackend: 'TrOCR-Small Handwritten INT8 + PP-OCRv4 (ONNX)',
+          estimatedSizeMb: 127,
         ),
       ),
     );
@@ -39,8 +40,9 @@ void main() {
     await tester.tap(settingsTab);
     await tester.pumpAndSettle();
     expect(find.text('Day and Night Themes'), findsOneWidget);
+    expect(find.text('Pen Side / Barrel Button'), findsOneWidget);
 
-    // Return to Notebooks and create a new notebook to verify Workspace renders cleanly
+    // Return to Notebooks and create a new notebook to verify Workspace + Paper & Layout modal
     final notebooksTab = find.text('Notebooks').first;
     await tester.ensureVisible(notebooksTab);
     await tester.tap(notebooksTab);
@@ -50,5 +52,14 @@ void main() {
 
     expect(find.byIcon(Icons.arrow_back), findsOneWidget);
     expect(find.text('HWR Convert'), findsOneWidget);
+    expect(find.byIcon(Icons.fit_screen_outlined), findsOneWidget);
+
+    // Open Paper, Canvas Mode & Layout Settings
+    await tester.tap(find.byIcon(Icons.grid_on_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('Paper, Canvas Mode & Layout Settings'), findsOneWidget);
+    expect(find.text('Canvas Mode (Board)'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
   });
 }

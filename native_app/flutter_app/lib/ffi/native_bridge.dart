@@ -57,13 +57,43 @@ class NativeBridge {
   StylusSettings _fallbackStylus = const StylusSettings();
   String _modelsDir = '';
 
+  bool _hasOnnxModels(Directory dir) {
+    if (!dir.existsSync()) return false;
+    try {
+      return dir.listSync().any((f) => f.path.endsWith('.onnx'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Directory _resolveModelsDirectory(Directory supportDir) {
+    final userModelsDir = Directory('${supportDir.path}${Platform.pathSeparator}onnx_models');
+    if (_hasOnnxModels(userModelsDir)) {
+      return userModelsDir;
+    }
+    try {
+      final exeDir = File(Platform.resolvedExecutable).parent;
+      final bundledCandidates = <Directory>[
+        Directory('${exeDir.path}${Platform.pathSeparator}onnx_models'),
+        Directory('${exeDir.path}${Platform.pathSeparator}data${Platform.pathSeparator}onnx_models'),
+        Directory('${exeDir.parent.path}${Platform.pathSeparator}Resources${Platform.pathSeparator}onnx_models'),
+      ];
+      for (final candidate in bundledCandidates) {
+        if (_hasOnnxModels(candidate)) {
+          return candidate;
+        }
+      }
+    } catch (_) {}
+    if (!userModelsDir.existsSync()) {
+      userModelsDir.createSync(recursive: true);
+    }
+    return userModelsDir;
+  }
+
   Future<HwrStatus> initialize() async {
     final supportDir = await getApplicationSupportDirectory();
     final dbFile = File('${supportDir.path}${Platform.pathSeparator}eulerpad.sqlite3');
-    final modelsDir = Directory('${supportDir.path}${Platform.pathSeparator}onnx_models');
-    if (!await modelsDir.exists()) {
-      await modelsDir.create(recursive: true);
-    }
+    final modelsDir = _resolveModelsDirectory(supportDir);
     _modelsDir = modelsDir.path;
 
     _tryLoadLibrary();

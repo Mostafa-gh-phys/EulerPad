@@ -50,17 +50,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _createDoc({required String mode}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final palette = resolvePalette(widget.activeTheme, MediaQuery.platformBrightnessOf(context));
+    final isCanvas = mode == 'canvas';
     final paper = PaperConfig(
-      templateId: mode == 'canvas' ? 'dotted' : 'grid',
-      sizeId: 'a4',
-      orientation: 'portrait',
-      width: mode == 'canvas' ? 1400.0 : 794.0,
-      height: mode == 'canvas' ? 1050.0 : 1123.0,
+      templateId: isCanvas ? 'dotted' : 'grid',
+      sizeId: isCanvas ? 'board' : 'a4',
+      orientation: isCanvas ? 'landscape' : 'portrait',
+      width: isCanvas ? 2400.0 : 794.0,
+      height: isCanvas ? 1800.0 : 1123.0,
       backgroundColor: colorToHex(palette.paperDefaultBg),
       gridColor: colorToHex(palette.paperDefaultGrid),
       gridSpacing: 24.0,
       gridOpacity: 0.55,
-      showMargins: mode == 'notebook',
+      showMargins: !isCanvas,
+      pageMode: isCanvas ? 'canvas' : 'paper',
+      marginLeft: 68.0,
     );
     final doc = NotebookDocument(
       id: 'nb_$now',
@@ -577,6 +580,71 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       onChanged: (v) =>
                           widget.onUpdateStylus(widget.stylus.copyWith(stabilization: v)),
                     ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 16,
+                runSpacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Pen Side / Barrel Button',
+                          style: TextStyle(color: palette.textMuted, fontSize: 12)),
+                      const SizedBox(height: 6),
+                      SegmentedButton<String>(
+                        segments: const [
+                          ButtonSegment(value: 'menu', label: Text('HWR Menu')),
+                          ButtonSegment(value: 'lasso', label: Text('Lasso + HWR')),
+                          ButtonSegment(value: 'eraser', label: Text('Eraser')),
+                        ],
+                        selected: {widget.stylus.barrelAction},
+                        onSelectionChanged: (s) => widget.onUpdateStylus(
+                          widget.stylus.copyWith(barrelAction: s.first),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Default Converted Text Font & Size (${widget.stylus.defaultFontSize.round()} pt)',
+                          style: TextStyle(color: palette.textMuted, fontSize: 12)),
+                      const SizedBox(height: 6),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          DropdownButton<String>(
+                            value: kCanvasFontFamilies.contains(widget.stylus.defaultFontFamily)
+                                ? widget.stylus.defaultFontFamily
+                                : 'CMU Serif',
+                            items: kCanvasFontFamilies
+                                .map((f) => DropdownMenuItem(value: f, child: Text(f)))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) {
+                                widget.onUpdateStylus(
+                                    widget.stylus.copyWith(defaultFontFamily: v));
+                              }
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 140,
+                            child: Slider(
+                              value: widget.stylus.defaultFontSize.clamp(8.0, 72.0),
+                              min: 8,
+                              max: 72,
+                              onChanged: (v) => widget.onUpdateStylus(
+                                  widget.stylus.copyWith(defaultFontSize: v)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ],
               ),

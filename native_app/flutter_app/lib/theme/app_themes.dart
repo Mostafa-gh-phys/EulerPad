@@ -154,3 +154,64 @@ TextStyle computerModernBrandStyle({
     color: color,
   );
 }
+
+const List<String> kCanvasFontFamilies = [
+  'CMU Serif',
+  'Sans Serif',
+  'Technical Mono',
+  'Academic Times',
+  'Handwriting Script',
+];
+
+TextStyle resolveCanvasTextStyle({
+  required String fontFamily,
+  required double fontSize,
+  required Color color,
+  double height = 1.35,
+}) {
+  final clampedSize = fontSize.clamp(8.0, 96.0);
+  switch (fontFamily) {
+    case 'Sans Serif':
+      return TextStyle(
+        fontFamily: 'Inter',
+        fontFamilyFallback: const ['Segoe UI', 'Roboto', 'Noto Sans', 'sans-serif'],
+        fontSize: clampedSize,
+        color: color,
+        height: height,
+      );
+    case 'Technical Mono':
+      return TextStyle(
+        fontFamily: 'JetBrains Mono',
+        fontFamilyFallback: const ['Consolas', 'DejaVu Sans Mono', 'monospace'],
+        fontSize: clampedSize,
+        color: color,
+        height: height,
+      );
+    case 'Academic Times':
+      return TextStyle(
+        fontFamily: 'Times New Roman',
+        fontFamilyFallback: const ['Liberation Serif', 'DejaVu Serif', 'serif'],
+        fontSize: clampedSize,
+        color: color,
+        height: height,
+      );
+    case 'Handwriting Script':
+      return TextStyle(
+        fontFamily: 'Segoe Script',
+        fontFamilyFallback: const ['URW Chancery L', 'Z01', 'Georgia', 'cursive'],
+        fontStyle: FontStyle.italic,
+        fontSize: clampedSize,
+        color: color,
+        height: height,
+      );
+    case 'CMU Serif':
+    default:
+      return TextStyle(
+        fontFamily: 'CMU Serif',
+        fontFamilyFallback: const ['Latin Modern Roman', 'Georgia', 'Times New Roman', 'serif'],
+        fontSize: clampedSize,
+        color: color,
+        height: height,
+      );
+  }
+}

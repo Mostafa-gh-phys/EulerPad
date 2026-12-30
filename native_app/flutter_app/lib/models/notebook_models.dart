@@ -150,6 +150,27 @@ enum ActiveTool {
   pan,
 }
 
+class PaperSizePreset {
+  final String id;
+  final String label;
+  final double width;
+  final double height;
+
+  const PaperSizePreset(this.id, this.label, this.width, this.height);
+}
+
+const List<PaperSizePreset> kPaperSizePresets = [
+  PaperSizePreset('a4', 'A4 (210×297 mm)', 794.0, 1123.0),
+  PaperSizePreset('a3', 'A3 (297×420 mm)', 1123.0, 1587.0),
+  PaperSizePreset('a5', 'A5 (148×210 mm)', 559.0, 794.0),
+  PaperSizePreset('letter', 'US Letter (8.5×11 in)', 816.0, 1056.0),
+  PaperSizePreset('legal', 'US Legal (8.5×14 in)', 816.0, 1344.0),
+  PaperSizePreset('b5', 'JIS B5 (182×257 mm)', 688.0, 971.0),
+  PaperSizePreset('slide16x9', '16:9 Presentation', 1280.0, 720.0),
+  PaperSizePreset('board', 'Wide Canvas (2400×1800)', 2400.0, 1800.0),
+  PaperSizePreset('custom', 'Custom Size', 900.0, 1200.0),
+];
+
 String colorToHex(Color c) {
   final r = (c.r * 255).round().toRadixString(16).padLeft(2, '0');
   final g = (c.g * 255).round().toRadixString(16).padLeft(2, '0');
@@ -319,6 +340,9 @@ class StylusSettings {
   final String toolbarPosition;
   final MeasurementUnit unit;
   final DeviceInputMode deviceMode;
+  final String barrelAction; // 'menu', 'lasso', 'eraser'
+  final String defaultFontFamily;
+  final double defaultFontSize;
 
   const StylusSettings({
     this.pressureCurve = PressureCurvePreset.linear,
@@ -330,6 +354,9 @@ class StylusSettings {
     this.toolbarPosition = 'top',
     this.unit = MeasurementUnit.px,
     this.deviceMode = DeviceInputMode.pc,
+    this.barrelAction = 'menu',
+    this.defaultFontFamily = 'CMU Serif',
+    this.defaultFontSize = 18.0,
   });
 
   StylusSettings copyWith({
@@ -342,6 +369,9 @@ class StylusSettings {
     String? toolbarPosition,
     MeasurementUnit? unit,
     DeviceInputMode? deviceMode,
+    String? barrelAction,
+    String? defaultFontFamily,
+    double? defaultFontSize,
   }) {
     return StylusSettings(
       pressureCurve: pressureCurve ?? this.pressureCurve,
@@ -353,6 +383,9 @@ class StylusSettings {
       toolbarPosition: toolbarPosition ?? this.toolbarPosition,
       unit: unit ?? this.unit,
       deviceMode: deviceMode ?? this.deviceMode,
+      barrelAction: barrelAction ?? this.barrelAction,
+      defaultFontFamily: defaultFontFamily ?? this.defaultFontFamily,
+      defaultFontSize: defaultFontSize ?? this.defaultFontSize,
     );
   }
 
@@ -366,6 +399,9 @@ class StylusSettings {
         toolbarPosition: j['toolbarPosition'] as String? ?? 'top',
         unit: MeasurementUnit.fromWire(j['unit'] as String?),
         deviceMode: DeviceInputMode.fromWire(j['deviceMode'] as String?),
+        barrelAction: j['barrelAction'] as String? ?? 'menu',
+        defaultFontFamily: j['defaultFontFamily'] as String? ?? 'CMU Serif',
+        defaultFontSize: (j['defaultFontSize'] as num?)?.toDouble() ?? 18.0,
       );
 
   Map<String, dynamic> toJson() => {
@@ -378,6 +414,9 @@ class StylusSettings {
         'toolbarPosition': toolbarPosition,
         'unit': unit.wire,
         'deviceMode': deviceMode.wire,
+        'barrelAction': barrelAction,
+        'defaultFontFamily': defaultFontFamily,
+        'defaultFontSize': defaultFontSize,
       };
 }
 
@@ -392,6 +431,8 @@ class PaperConfig {
   final double gridSpacing;
   final double gridOpacity;
   final bool showMargins;
+  final String pageMode; // 'paper' | 'canvas'
+  final double marginLeft;
 
   const PaperConfig({
     this.templateId = 'grid',
@@ -404,6 +445,8 @@ class PaperConfig {
     this.gridSpacing = 24.0,
     this.gridOpacity = 0.55,
     this.showMargins = true,
+    this.pageMode = 'paper',
+    this.marginLeft = 68.0,
   });
 
   PaperConfig copyWith({
@@ -417,6 +460,8 @@ class PaperConfig {
     double? gridSpacing,
     double? gridOpacity,
     bool? showMargins,
+    String? pageMode,
+    double? marginLeft,
   }) {
     return PaperConfig(
       templateId: templateId ?? this.templateId,
@@ -429,6 +474,8 @@ class PaperConfig {
       gridSpacing: gridSpacing ?? this.gridSpacing,
       gridOpacity: gridOpacity ?? this.gridOpacity,
       showMargins: showMargins ?? this.showMargins,
+      pageMode: pageMode ?? this.pageMode,
+      marginLeft: marginLeft ?? this.marginLeft,
     );
   }
 
@@ -443,6 +490,8 @@ class PaperConfig {
         gridSpacing: (j['gridSpacing'] as num?)?.toDouble() ?? 24.0,
         gridOpacity: (j['gridOpacity'] as num?)?.toDouble() ?? 0.55,
         showMargins: j['showMargins'] as bool? ?? true,
+        pageMode: j['pageMode'] as String? ?? 'paper',
+        marginLeft: (j['marginLeft'] as num?)?.toDouble() ?? 68.0,
       );
 
   Map<String, dynamic> toJson() => {
@@ -456,6 +505,8 @@ class PaperConfig {
         'gridSpacing': gridSpacing,
         'gridOpacity': gridOpacity,
         'showMargins': showMargins,
+        'pageMode': pageMode,
+        'marginLeft': marginLeft,
       };
 }
 
@@ -497,6 +548,7 @@ class TextCanvasObject extends CanvasObject {
   final double height;
   final String text;
   final double fontSize;
+  final String fontFamily;
   final String color;
 
   TextCanvasObject({
@@ -507,8 +559,32 @@ class TextCanvasObject extends CanvasObject {
     required this.height,
     required this.text,
     this.fontSize = 18.0,
+    this.fontFamily = 'CMU Serif',
     this.color = '#111827',
   });
+
+  TextCanvasObject copyWith({
+    double? x,
+    double? y,
+    double? width,
+    double? height,
+    String? text,
+    double? fontSize,
+    String? fontFamily,
+    String? color,
+  }) {
+    return TextCanvasObject(
+      id: id,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      text: text ?? this.text,
+      fontSize: fontSize ?? this.fontSize,
+      fontFamily: fontFamily ?? this.fontFamily,
+      color: color ?? this.color,
+    );
+  }
 
   factory TextCanvasObject.fromJson(Map<String, dynamic> j) => TextCanvasObject(
         id: j['id'] as String,
@@ -518,6 +594,7 @@ class TextCanvasObject extends CanvasObject {
         height: (j['height'] as num).toDouble(),
         text: j['text'] as String? ?? '',
         fontSize: (j['fontSize'] as num?)?.toDouble() ?? 18.0,
+        fontFamily: j['fontFamily'] as String? ?? 'CMU Serif',
         color: j['color'] as String? ?? '#111827',
       );
 
@@ -531,6 +608,7 @@ class TextCanvasObject extends CanvasObject {
         'height': height,
         'text': text,
         'fontSize': fontSize,
+        'fontFamily': fontFamily,
         'color': color,
       };
 }
@@ -548,6 +626,7 @@ class LatexCanvasObject extends CanvasObject {
   final double height;
   final String latex;
   final double fontSize;
+  final String fontFamily;
   final String color;
 
   LatexCanvasObject({
@@ -558,8 +637,32 @@ class LatexCanvasObject extends CanvasObject {
     required this.height,
     required this.latex,
     this.fontSize = 20.0,
+    this.fontFamily = 'CMU Serif',
     this.color = '#1E293B',
   });
+
+  LatexCanvasObject copyWith({
+    double? x,
+    double? y,
+    double? width,
+    double? height,
+    String? latex,
+    double? fontSize,
+    String? fontFamily,
+    String? color,
+  }) {
+    return LatexCanvasObject(
+      id: id,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      latex: latex ?? this.latex,
+      fontSize: fontSize ?? this.fontSize,
+      fontFamily: fontFamily ?? this.fontFamily,
+      color: color ?? this.color,
+    );
+  }
 
   factory LatexCanvasObject.fromJson(Map<String, dynamic> j) => LatexCanvasObject(
         id: j['id'] as String,
@@ -569,6 +672,7 @@ class LatexCanvasObject extends CanvasObject {
         height: (j['height'] as num).toDouble(),
         latex: j['latex'] as String? ?? r'e^{i\pi} + 1 = 0',
         fontSize: (j['fontSize'] as num?)?.toDouble() ?? 20.0,
+        fontFamily: j['fontFamily'] as String? ?? 'CMU Serif',
         color: j['color'] as String? ?? '#1E293B',
       );
 
@@ -582,6 +686,7 @@ class LatexCanvasObject extends CanvasObject {
         'height': height,
         'latex': latex,
         'fontSize': fontSize,
+        'fontFamily': fontFamily,
         'color': color,
       };
 }

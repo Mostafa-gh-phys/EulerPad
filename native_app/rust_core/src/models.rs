@@ -1,5 +1,25 @@
 use serde::{Deserialize, Serialize};
 
+fn default_barrel_action() -> String {
+    "menu".to_string()
+}
+
+fn default_font_family() -> String {
+    "CMU Serif".to_string()
+}
+
+fn default_font_size() -> f64 {
+    18.0
+}
+
+fn default_page_mode() -> String {
+    "paper".to_string()
+}
+
+fn default_margin_left() -> f64 {
+    68.0
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeId {
@@ -114,6 +134,12 @@ pub struct StylusSettings {
     pub toolbar_position: String,
     pub unit: MeasurementUnit,
     pub device_mode: DeviceInputMode,
+    #[serde(default = "default_barrel_action")]
+    pub barrel_action: String,
+    #[serde(default = "default_font_family")]
+    pub default_font_family: String,
+    #[serde(default = "default_font_size")]
+    pub default_font_size: f64,
 }
 
 impl Default for StylusSettings {
@@ -128,6 +154,9 @@ impl Default for StylusSettings {
             toolbar_position: "top".to_string(),
             unit: MeasurementUnit::Px,
             device_mode: DeviceInputMode::Pc,
+            barrel_action: default_barrel_action(),
+            default_font_family: default_font_family(),
+            default_font_size: default_font_size(),
         }
     }
 }
@@ -145,6 +174,10 @@ pub struct PaperConfig {
     pub grid_spacing: f64,
     pub grid_opacity: f64,
     pub show_margins: bool,
+    #[serde(default = "default_page_mode")]
+    pub page_mode: String,
+    #[serde(default = "default_margin_left")]
+    pub margin_left: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +192,8 @@ pub enum CanvasObject {
         text: String,
         #[serde(rename = "fontSize")]
         font_size: f64,
+        #[serde(default = "default_font_family", rename = "fontFamily")]
+        font_family: String,
         color: String,
     },
     Latex {
@@ -170,6 +205,8 @@ pub enum CanvasObject {
         latex: String,
         #[serde(rename = "fontSize")]
         font_size: f64,
+        #[serde(default = "default_font_family", rename = "fontFamily")]
+        font_family: String,
         color: String,
     },
     Plot {

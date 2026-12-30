@@ -1,12 +1,26 @@
-name: Build Native Flutter + Rust (Linux AppImage & Windows)
+name: Build & Release Native Flutter + Rust (Linux AppImage & Windows)
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 0.2.0)"
+        description: "Release version (e.g. 0.3.0)"
         required: true
-        default: "0.2.0"
+        default: "0.3.0"
+      publish_release:
+        description: "Publish GitHub Release for Rust Edition"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION: ${{ github.event.inputs.version || github.ref_name }}
 
 jobs:
   rust-unit-tests:
@@ -20,7 +34,7 @@ jobs:
         run: cargo test --verbose
 
   build-linux-appimage:
-    name: Build Linux AppImage (Flutter + Rust)
+    name: Build Linux AppImage (Flutter + Rust + Embedded ONNX)
     needs: rust-unit-tests
     runs-on: ubuntu-latest
     steps:
@@ -29,7 +43,7 @@ jobs:
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libsqlite3-dev desktop-file-utils wget
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libsqlite3-dev desktop-file-utils wget curl
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -51,14 +65,26 @@ jobs:
       - name: Build Flutter Linux Release Bundle
         working-directory: native_app/flutter_app
         run: |
-          flutter build linux --release --build-name=${{ github.event.inputs.version }}
+          VER="${APP_VERSION#v}"
+          flutter build linux --release --build-name="${VER}"
           mkdir -p build/linux/x64/release/bundle/lib
           cp ../rust_core/target/release/libeulerpad_core.so build/linux/x64/release/bundle/lib/
-          # Copy downloaded ONNX Runtime shared libraries from ort cache if present
           find ../rust_core/target/release -name "libonnxruntime*.so*" -exec cp -L {} build/linux/x64/release/bundle/lib/ \; || true
+
+      - name: Embed Offline ONNX Handwriting Models (<200 MB)
+        run: |
+          MODELS_DIR="native_app/flutter_app/build/linux/x64/release/bundle/onnx_models"
+          mkdir -p "${MODELS_DIR}"
+          curl -fSL -o "${MODELS_DIR}/en_PP-OCRv4_rec_infer.onnx" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/en_PP-OCRv4_rec_infer.onnx"
+          curl -fSL -o "${MODELS_DIR}/en_dict.txt" "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/ppocr/utils/en_dict.txt"
+          curl -fSL -o "${MODELS_DIR}/trocr_encoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/encoder_model_quantized.onnx"
+          curl -fSL -o "${MODELS_DIR}/trocr_decoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/decoder_model_quantized.onnx"
+          curl -fSL -o "${MODELS_DIR}/trocr_tokenizer.json" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/tokenizer.json"
+          ls -lh "${MODELS_DIR}"
 
       - name: Package EulerPad Linux AppImage
         run: |
+          VER="${APP_VERSION#v}"
           mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/512x512/apps
           cp -r native_app/flutter_app/build/linux/x64/release/bundle/* AppDir/usr/bin/
           if [ -f public/pwa-512x512.png ]; then
@@ -86,15 +112,15 @@ jobs:
 
           wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool-x86_64.AppImage
-          ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run AppDir "EulerPad-${{ github.event.inputs.version }}-x86_64.AppImage"
+          ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run AppDir "EulerPad-${VER}-x86_64.AppImage"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: EulerPad-Linux-Native-${{ github.event.inputs.version }}
+          name: EulerPad-Linux-Native
           path: EulerPad-*.AppImage
 
   build-windows:
-    name: Build Windows Desktop (Flutter + Rust)
+    name: Build Windows Desktop (Flutter + Rust + Embedded ONNX)
     needs: rust-unit-tests
     runs-on: windows-latest
     steps:
@@ -112,13 +138,60 @@ jobs:
       - name: Build Flutter Windows Release
         working-directory: native_app/flutter_app
         run: |
+          $ver = $env:APP_VERSION.TrimStart('v')
           flutter create --platforms=windows --project-name=eulerpad . ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter pub get ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter test --reporter expanded ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          flutter build windows --release --build-name=${{ github.event.inputs.version }} ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter build windows --release --build-name=$ver ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item ..\rust_core\target\release\*.dll build\windows\x64\runner\Release\ -Force
+
+      - name: Embed Offline ONNX Handwriting Models (<200 MB) & Zip Release
+        run: |
+          $ver = $env:APP_VERSION.TrimStart('v')
+          $relDir = "native_app\flutter_app\build\windows\x64\runner\Release"
+          $modelsDir = "$relDir\onnx_models"
+          New-Item -ItemType Directory -Force -Path $modelsDir | Out-Null
+          curl.exe -fSL -o "$modelsDir\en_PP-OCRv4_rec_infer.onnx" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/en_PP-OCRv4_rec_infer.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\en_dict.txt" "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/ppocr/utils/en_dict.txt" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\trocr_encoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/encoder_model_quantized.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\trocr_decoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/decoder_model_quantized.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\trocr_tokenizer.json" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/tokenizer.json" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "$relDir\*" -DestinationPath "EulerPad-$ver-Windows-x64.zip" -Force
 
       - uses: actions/upload-artifact@v4
         with:
-          name: EulerPad-Windows-Native-${{ github.event.inputs.version }}
-          path: native_app/flutter_app/build/windows/x64/runner/Release/
+          name: EulerPad-Windows-Native
+          path: EulerPad-*-Windows-x64.zip
+
+  release-rust-edition:
+    name: Publish GitHub Release (Rust Edition)
+    needs: [build-linux-appimage, build-windows]
+    if: ${{ github.event_name == 'push' || inputs.publish_release }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Prepare Release Tag & Assets
+        id: meta
+        run: |
+          VER="${APP_VERSION#v}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="rust-v${VER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "ver=${VER}" >> "$GITHUB_OUTPUT"
+          ls -lh release_assets
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "EulerPad Rust Edition v${{ steps.meta.outputs.ver }}"
+          generate_release_notes: true
+          files: |
+            release_assets/EulerPad-*.AppImage
+            release_assets/EulerPad-*-Windows-x64.zip

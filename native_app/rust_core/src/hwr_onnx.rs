@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use image::{imageops::FilterType, GrayImage, Luma, Rgb, RgbImage};
+use image::{GrayImage, Luma, Rgb, RgbImage};
 use ort::environment::Environment;
-use ort::session::{builder::GraphOptimizationLevel, Session, SessionInputValue};
+use ort::inputs;
+use ort::session::{builder::GraphOptimizationLevel, Session};
 use ort::value::Tensor;
 
 use crate::ink_engine::compute_stroke_width;
@@ -111,8 +112,12 @@ impl OfflineHwrEngine {
         let trocr = self.trocr_encoder.is_some() && self.trocr_decoder.is_some();
         let latex = self.latex_encoder.is_some() && self.latex_decoder.is_some();
 
-        let (active_backend, estimated_size_mb) = if trocr && latex {
+        let (active_backend, estimated_size_mb) = if trocr && paddle && latex {
+            ("Embedded TrOCR INT8 + PP-OCRv4 + RapidLaTeXOCR (ONNX)".to_string(), 198)
+        } else if trocr && latex {
             ("TrOCR-Small INT8 + RapidLaTeXOCR (ONNX)".to_string(), 196)
+        } else if trocr && paddle {
+            ("TrOCR-Small Handwritten INT8 + PP-OCRv4 (ONNX)".to_string(), 127)
         } else if trocr {
             ("TrOCR-Small Handwritten INT8 (ONNX)".to_string(), 114)
         } else if paddle && latex {
@@ -120,7 +125,7 @@ impl OfflineHwrEngine {
         } else if paddle {
             ("PaddleOCR PP-OCRv4 CTC (ONNX)".to_string(), 15)
         } else {
-            ("Rust Geometric Fallback (Install <200MB ONNX models for full HWR)".to_string(), 0)
+            ("Rust Geometric Fallback (No ONNX models detected)".to_string(), 0)
         };
 
         HwrModelStatus {
@@ -144,30 +149,66 @@ impl OfflineHwrEngine {
             .map_err(|e| e.to_string())
     }
 
-    fn load_hf_tokenizer_vocab(path: &Path) -> Result<Vec<String>, String> {
+    /// Parses HuggingFace `tokenizer.json` supporting BOTH:
+    /// - BPE object vocab (`model.vocab: { token: id }`)
+    /// - SentencePiece/Unigram array vocab (`model.vocab: [ [token, score], ... ]`)
+    /// plus `added_tokens`.
+    pub fn load_hf_tokenizer_vocab(path: &Path) -> Result<Vec<String>, String> {
         let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let val: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        let vocab_obj = val
+        Self::parse_hf_tokenizer_json(&raw)
+    }
+
+    pub fn parse_hf_tokenizer_json(raw: &str) -> Result<Vec<String>, String> {
+        let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        let vocab_val = val
             .get("model")
             .and_then(|m| m.get("vocab"))
-            .and_then(|v| v.as_object())
             .ok_or_else(|| "Missing model.vocab in tokenizer.json".to_string())?;
 
-        let max_id = vocab_obj
-            .values()
-            .filter_map(|v| v.as_u64())
-            .max()
-            .unwrap_or(0) as usize;
-        let mut table = vec![String::new(); max_id + 1];
-        for (tok, id_val) in vocab_obj {
-            if let Some(idx) = id_val.as_u64() {
-                let i = idx as usize;
-                if i < table.len() {
-                    table[i] = tok.replace('\u{0120}', " ");
+        let mut pairs: Vec<(usize, String)> = Vec::new();
+        if let Some(obj) = vocab_val.as_object() {
+            for (tok, id_val) in obj {
+                if let Some(idx) = id_val.as_u64() {
+                    pairs.push((idx as usize, Self::decode_token_piece(tok)));
+                }
+            }
+        } else if let Some(arr) = vocab_val.as_array() {
+            for (idx, item) in arr.iter().enumerate() {
+                if let Some(tok) = item.as_array().and_then(|pair| pair.first()).and_then(|v| v.as_str()) {
+                    pairs.push((idx, Self::decode_token_piece(tok)));
+                } else if let Some(tok) = item.as_str() {
+                    pairs.push((idx, Self::decode_token_piece(tok)));
+                }
+            }
+        } else {
+            return Err("Unsupported model.vocab format in tokenizer.json".to_string());
+        }
+
+        if let Some(added) = val.get("added_tokens").and_then(|a| a.as_array()) {
+            for entry in added {
+                if let (Some(id), Some(content)) = (
+                    entry.get("id").and_then(|v| v.as_u64()),
+                    entry.get("content").and_then(|v| v.as_str()),
+                ) {
+                    pairs.push((id as usize, Self::decode_token_piece(content)));
                 }
             }
         }
+
+        let max_id = pairs.iter().map(|(id, _)| *id).max().unwrap_or(0);
+        let mut table = vec![String::new(); max_id + 1];
+        for (idx, piece) in pairs {
+            if idx < table.len() {
+                table[idx] = piece;
+            }
+        }
         Ok(table)
+    }
+
+    fn decode_token_piece(tok: &str) -> String {
+        tok.replace('\u{0120}', " ")
+            .replace('\u{2581}', " ")
+            .replace('\u{010A}', "\n")
     }
 
     pub fn recognize(&mut self, strokes: &[InkStroke], domain: &str) -> RecognitionResponse {
@@ -185,7 +226,7 @@ impl OfflineHwrEngine {
         let line_count = lines.len().max(1);
 
         if domain == "math" && self.latex_encoder.is_some() && self.latex_decoder.is_some() {
-            let img = rasterize_strokes(strokes, 384, 96, 18.0);
+            let img = rasterize_strokes(strokes, 384, 96, 10.0);
             if let Ok(latex) = self.run_rapid_latex(&img) {
                 let cleaned = latex.trim().to_string();
                 if !cleaned.is_empty() {
@@ -205,10 +246,11 @@ impl OfflineHwrEngine {
         if self.trocr_encoder.is_some() && self.trocr_decoder.is_some() {
             let mut recognized_lines = Vec::with_capacity(lines.len());
             for line in &lines {
-                let img = rasterize_strokes(line, 384, 384, 24.0);
+                let img = rasterize_strokes(line, 384, 384, 20.0);
                 if let Ok(text) = self.run_trocr_line(&img) {
-                    if !text.trim().is_empty() {
-                        recognized_lines.push(text.trim().to_string());
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        recognized_lines.push(trimmed.to_string());
                     }
                 }
             }
@@ -226,10 +268,11 @@ impl OfflineHwrEngine {
         if self.paddle_session.is_some() {
             let mut recognized_lines = Vec::with_capacity(lines.len());
             for line in &lines {
-                let img = rasterize_strokes_aspect(line, 48, 320, 14.0);
+                let img = rasterize_strokes_aspect(line, 48, 320, 960, 5.0);
                 if let Ok(text) = self.run_paddle_line(&img) {
-                    if !text.trim().is_empty() {
-                        recognized_lines.push(text.trim().to_string());
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        recognized_lines.push(trimmed.to_string());
                     }
                 }
             }
@@ -256,6 +299,12 @@ impl OfflineHwrEngine {
 
     fn run_paddle_line(&mut self, img: &RgbImage) -> Result<String, String> {
         let session = self.paddle_session.as_mut().ok_or("No Paddle session")?;
+        let input_name = session
+            .inputs()
+            .first()
+            .map(|i| i.name.clone())
+            .unwrap_or_else(|| "x".to_string());
+
         let (w, h) = img.dimensions();
         let uw = w as usize;
         let uh = h as usize;
@@ -265,15 +314,15 @@ impl OfflineHwrEngine {
             for x in 0..uw {
                 let p = img.get_pixel(x as u32, y as u32);
                 let idx = y * uw + x;
-                input[idx] = (p[0] as f32 / 255.0 - 0.5) / 0.5;
+                // BGR order matching PaddleOCR normalization
+                input[idx] = (p[2] as f32 / 255.0 - 0.5) / 0.5;
                 input[plane + idx] = (p[1] as f32 / 255.0 - 0.5) / 0.5;
-                input[2 * plane + idx] = (p[2] as f32 / 255.0 - 0.5) / 0.5;
+                input[2 * plane + idx] = (p[0] as f32 / 255.0 - 0.5) / 0.5;
             }
         }
         let tensor = Tensor::from_array(([1usize, 3, uh, uw], input)).map_err(|e| e.to_string())?;
-        let outputs = session
-            .run([SessionInputValue::from(tensor)])
-            .map_err(|e| e.to_string())?;
+        let session_inputs = inputs![input_name.as_str() => tensor].map_err(|e| e.to_string())?;
+        let outputs = session.run(session_inputs).map_err(|e| e.to_string())?;
         let (shape, data) = outputs[0]
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
@@ -322,29 +371,49 @@ impl OfflineHwrEngine {
         }
         let enc_tensor = Tensor::from_array(([1usize, 3, uh, uw], pixels)).map_err(|e| e.to_string())?;
         let encoder = self.trocr_encoder.as_mut().ok_or("No TrOCR encoder")?;
-        let enc_out = encoder
-            .run([SessionInputValue::from(enc_tensor)])
-            .map_err(|e| e.to_string())?;
+        let enc_in_name = encoder
+            .inputs()
+            .first()
+            .map(|i| i.name.clone())
+            .unwrap_or_else(|| "pixel_values".to_string());
+        let enc_inputs = inputs![enc_in_name.as_str() => enc_tensor].map_err(|e| e.to_string())?;
+        let enc_out = encoder.run(enc_inputs).map_err(|e| e.to_string())?;
         let (enc_shape, enc_data) = enc_out[0]
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
         let enc_dims: Vec<usize> = enc_shape.iter().map(|&d| d as usize).collect();
+        let enc_seq_len = *enc_dims.get(1).unwrap_or(&1);
         let enc_hidden = enc_data.to_vec();
 
-        // Greedy autoregressive decode (EOS = 2, BOS = 2 in RoBERTa-base TrOCR decoder)
+        // Greedy autoregressive decode (decoder_start_token_id = 2, eos = 2)
         let decoder = self.trocr_decoder.as_mut().ok_or("No TrOCR decoder")?;
+        let dec_input_names: Vec<String> = decoder.inputs().iter().map(|i| i.name.clone()).collect();
+        let needs_mask = dec_input_names.iter().any(|n| n == "encoder_attention_mask");
+
         let mut token_ids: Vec<i64> = vec![2];
         for _step in 0..48 {
             let ids_tensor = Tensor::from_array(([1usize, token_ids.len()], token_ids.clone()))
                 .map_err(|e| e.to_string())?;
             let hidden_tensor = Tensor::from_array((enc_dims.clone(), enc_hidden.clone()))
                 .map_err(|e| e.to_string())?;
-            let dec_out = decoder
-                .run([
-                    SessionInputValue::from(ids_tensor),
-                    SessionInputValue::from(hidden_tensor),
-                ])
-                .map_err(|e| e.to_string())?;
+            let dec_inputs = if needs_mask {
+                let mask_tensor = Tensor::from_array(([1usize, enc_seq_len], vec![1i64; enc_seq_len]))
+                    .map_err(|e| e.to_string())?;
+                inputs![
+                    "input_ids" => ids_tensor,
+                    "encoder_hidden_states" => hidden_tensor,
+                    "encoder_attention_mask" => mask_tensor,
+                ]
+                .map_err(|e| e.to_string())?
+            } else {
+                inputs![
+                    "input_ids" => ids_tensor,
+                    "encoder_hidden_states" => hidden_tensor,
+                ]
+                .map_err(|e| e.to_string())?
+            };
+
+            let dec_out = decoder.run(dec_inputs).map_err(|e| e.to_string())?;
             let (logits_shape, logits) = dec_out[0]
                 .try_extract_tensor::<f32>()
                 .map_err(|e| e.to_string())?;
@@ -372,7 +441,7 @@ impl OfflineHwrEngine {
         let mut text = String::new();
         for &id in token_ids.iter().skip(1) {
             if let Some(tok) = self.trocr_vocab.get(id as usize) {
-                if !tok.starts_with('<') {
+                if !tok.starts_with('<') && !tok.ends_with('>') {
                     text.push_str(tok);
                 }
             }
@@ -394,9 +463,13 @@ impl OfflineHwrEngine {
         }
         let enc_tensor = Tensor::from_array(([1usize, 1, uh, uw], pixels)).map_err(|e| e.to_string())?;
         let encoder = self.latex_encoder.as_mut().ok_or("No LaTeX encoder")?;
-        let enc_out = encoder
-            .run([SessionInputValue::from(enc_tensor)])
-            .map_err(|e| e.to_string())?;
+        let enc_in_name = encoder
+            .inputs()
+            .first()
+            .map(|i| i.name.clone())
+            .unwrap_or_else(|| "input".to_string());
+        let enc_inputs = inputs![enc_in_name.as_str() => enc_tensor].map_err(|e| e.to_string())?;
+        let enc_out = encoder.run(enc_inputs).map_err(|e| e.to_string())?;
         let (enc_shape, enc_data) = enc_out[0]
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
@@ -404,18 +477,22 @@ impl OfflineHwrEngine {
         let enc_hidden = enc_data.to_vec();
 
         let decoder = self.latex_decoder.as_mut().ok_or("No LaTeX decoder")?;
+        let dec_names: Vec<String> = decoder.inputs().iter().map(|i| i.name.clone()).collect();
+        let seq_name = dec_names.first().cloned().unwrap_or_else(|| "input_seq".to_string());
+        let ctx_name = dec_names.get(1).cloned().unwrap_or_else(|| "input_context".to_string());
+
         let mut token_ids: Vec<i64> = vec![1]; // BOS = 1, EOS = 2
         for _step in 0..64 {
             let ids_tensor = Tensor::from_array(([1usize, token_ids.len()], token_ids.clone()))
                 .map_err(|e| e.to_string())?;
             let hidden_tensor = Tensor::from_array((enc_dims.clone(), enc_hidden.clone()))
                 .map_err(|e| e.to_string())?;
-            let dec_out = decoder
-                .run([
-                    SessionInputValue::from(ids_tensor),
-                    SessionInputValue::from(hidden_tensor),
-                ])
-                .map_err(|e| e.to_string())?;
+            let dec_inputs = inputs![
+                seq_name.as_str() => ids_tensor,
+                ctx_name.as_str() => hidden_tensor,
+            ]
+            .map_err(|e| e.to_string())?;
+            let dec_out = decoder.run(dec_inputs).map_err(|e| e.to_string())?;
             let (logits_shape, logits) = dec_out[0]
                 .try_extract_tensor::<f32>()
                 .map_err(|e| e.to_string())?;
@@ -469,7 +546,7 @@ pub fn segment_strokes_into_lines(strokes: &[InkStroke]) -> Vec<Vec<InkStroke>> 
         let cy = stroke.bbox.y + stroke.bbox.height * 0.5;
         let mut matched_idx = None;
         for (i, &lc) in line_centers.iter().enumerate() {
-            let tol = (line_heights[i].max(stroke.bbox.height) * 0.72).max(26.0);
+            let tol = (line_heights[i].max(stroke.bbox.height) * 0.85).max(32.0);
             if (cy - lc).abs() <= tol {
                 matched_idx = Some(i);
                 break;
@@ -498,23 +575,58 @@ pub fn segment_strokes_into_lines(strokes: &[InkStroke]) -> Vec<Vec<InkStroke>> 
     lines
 }
 
+/// Rasterizes strokes directly to target `(out_w, out_h)` preserving natural aspect ratio
+/// without non-uniform stretching.
 pub fn rasterize_strokes(strokes: &[InkStroke], out_w: u32, out_h: u32, pad: f64) -> RgbImage {
-    let gray = rasterize_gray(strokes, 512, 192, pad);
-    let resized = image::imageops::resize(&gray, out_w, out_h, FilterType::Triangle);
+    let gray = rasterize_gray(strokes, out_w, out_h, pad);
     let mut rgb = RgbImage::new(out_w, out_h);
-    for (x, y, p) in resized.enumerate_pixels() {
+    for (x, y, p) in gray.enumerate_pixels() {
         rgb.put_pixel(x, y, Rgb([p[0], p[0], p[0]]));
     }
     rgb
 }
 
-pub fn rasterize_strokes_aspect(strokes: &[InkStroke], target_h: u32, max_w: u32, pad: f64) -> RgbImage {
+/// Rasterizes strokes to height `target_h`, preserving aspect ratio and right-padding to at
+/// least `min_w` (e.g. 320 for PaddleOCR) and clamping at `max_w`.
+pub fn rasterize_strokes_aspect(
+    strokes: &[InkStroke],
+    target_h: u32,
+    min_w: u32,
+    max_w: u32,
+    pad: f64,
+) -> RgbImage {
     let (min_x, min_y, span_w, span_h) = compute_strokes_span(strokes);
-    let aspect = (span_w + pad * 2.0) / (span_h + pad * 2.0).max(1.0);
-    let w = ((target_h as f64 * aspect).round() as u32).clamp(32, max_w);
-    let gray = rasterize_gray_with_bounds(strokes, min_x, min_y, span_w, span_h, w, target_h, pad);
-    let mut rgb = RgbImage::new(w, target_h);
-    for (x, y, p) in gray.enumerate_pixels() {
+    let avail_h = (target_h as f64 - pad * 2.0).max(8.0);
+    let scale = avail_h / span_h.max(1.0);
+    let content_w = (span_w * scale + pad * 2.0).ceil() as u32;
+    let out_w = content_w.clamp(min_w, max_w);
+    let draw_w = content_w.min(out_w);
+
+    let mut canvas = GrayImage::from_pixel(out_w, target_h, Luma([255u8]));
+    let fit_scale = ((draw_w as f64 - pad * 2.0).max(4.0) / span_w.max(1.0)).min(scale);
+    let off_x = pad;
+    let off_y = (target_h as f64 - span_h * fit_scale) * 0.5;
+
+    for s in strokes {
+        let pts = &s.points;
+        if pts.is_empty() {
+            continue;
+        }
+        for i in 0..pts.len() {
+            let p0 = &pts[i];
+            let p1 = if i + 1 < pts.len() { &pts[i + 1] } else { p0 };
+            let x0 = (p0.x - min_x) * fit_scale + off_x;
+            let y0 = (p0.y - min_y) * fit_scale + off_y;
+            let x1 = (p1.x - min_x) * fit_scale + off_x;
+            let y1 = (p1.y - min_y) * fit_scale + off_y;
+            let w0 = compute_stroke_width(s.base_width, s.tool, p0, PressureCurvePreset::Linear) * fit_scale;
+            let radius = (w0 * 0.65).clamp(1.6, 5.0);
+            draw_capsule(&mut canvas, x0, y0, x1, y1, radius);
+        }
+    }
+
+    let mut rgb = RgbImage::new(out_w, target_h);
+    for (x, y, p) in canvas.enumerate_pixels() {
         rgb.put_pixel(x, y, Rgb([p[0], p[0], p[0]]));
     }
     rgb
@@ -574,7 +686,7 @@ fn rasterize_gray_with_bounds(
             let x1 = (p1.x - min_x) * scale + off_x;
             let y1 = (p1.y - min_y) * scale + off_y;
             let w0 = compute_stroke_width(s.base_width, s.tool, p0, PressureCurvePreset::Linear) * scale;
-            let radius = (w0 * 0.5).clamp(1.2, 6.0);
+            let radius = (w0 * 0.65).clamp(1.8, 6.0);
             draw_capsule(&mut canvas, x0, y0, x1, y1, radius);
         }
     }
@@ -600,7 +712,7 @@ fn draw_capsule(img: &mut GrayImage, x0: f64, y0: f64, x1: f64, y1: f64, radius:
                 if px >= 0 && px < w && py >= 0 && py < h {
                     let d = ((px as f64 - cx).powi(2) + (py as f64 - cy).powi(2)).sqrt();
                     if d <= radius {
-                        img.put_pixel(px as u32, py as u32, Luma([12u8]));
+                        img.put_pixel(px as u32, py as u32, Luma([10u8]));
                     }
                 }
             }
@@ -608,8 +720,8 @@ fn draw_capsule(img: &mut GrayImage, x0: f64, y0: f64, x1: f64, y1: f64, radius:
     }
 }
 
-/// Pure-Rust offline geometric stroke-cluster fallback used when optional ONNX model files
-/// have not yet been copied into `models_dir`.
+/// Pure-Rust offline geometric stroke-cluster fallback used only if ONNX model files
+/// have been removed or omitted.
 fn geometric_fallback_recognize(lines: &[Vec<InkStroke>], domain: &str) -> String {
     let mut out_lines = Vec::new();
     for line in lines {
@@ -693,4 +805,22 @@ fn classify_cluster(cluster: &[InkStroke], domain: &str) -> String {
         }
     }
     if domain == "math" { "x".to_string() } else { "a".to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OfflineHwrEngine;
+
+    #[test]
+    fn parses_object_and_array_hf_tokenizers() {
+        let obj_json = r#"{"model":{"vocab":{"<s>":0,"<pad>":1,"</s>":2,"\u0120hello":3}},"added_tokens":[{"id":4,"content":"world"}]}"#;
+        let v1 = OfflineHwrEngine::parse_hf_tokenizer_json(obj_json).unwrap();
+        assert_eq!(v1[3], " hello");
+        assert_eq!(v1[4], "world");
+
+        let arr_json = r#"{"model":{"vocab":[["<unk>",0],["\u2581Euler",0],["Pad",0]]},"added_tokens":[{"id":2,"content":"Pad"}]}"#;
+        let v2 = OfflineHwrEngine::parse_hf_tokenizer_json(arr_json).unwrap();
+        assert_eq!(v2[1], " Euler");
+        assert_eq!(v2[2], "Pad");
+    }
 }

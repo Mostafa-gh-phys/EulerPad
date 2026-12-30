@@ -6,7 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_math_fork_fork/flutter_math.dart';
 
 import '../models/notebook_models.dart';
+import '../theme/app_themes.dart';
 import 'plot_painter.dart';
+
+enum CanvasFitRequest { none, centerPage, fitWidth, fitPage, actual100 }
 
 class InkCanvasViewport extends StatefulWidget {
   final NotebookPage page;
@@ -18,17 +21,21 @@ class InkCanvasViewport extends StatefulWidget {
   final ShapeKind activeShape;
   final StylusSettings stylus;
   final double zoom;
+  final int fitTriggerId;
+  final CanvasFitRequest fitRequest;
   final String? selectedObjectId;
   final Set<String> selectedStrokeIds;
   final VoidCallback? onClearSelection;
+  final ValueChanged<double>? onZoomChanged;
   final ValueChanged<InkStroke> onCommitStroke;
   final ValueChanged<List<String>> onEraseStrokes;
   final ValueChanged<Set<String>> onSelectStrokes;
   final ValueChanged<CanvasObject> onAddObject;
   final ValueChanged<CanvasObject> onUpdateObject;
   final ValueChanged<String?> onSelectObject;
-  final void Function(double dx, double dy)? onMoveSelection;
+  final ValueChanged<CanvasObject>? onEditObject;
   final ValueChanged<Offset>? onTapPlaceTool;
+  final void Function(Offset canvasPos, Offset globalPos)? onContextMenuRequest;
 
   const InkCanvasViewport({
     super.key,
@@ -41,17 +48,21 @@ class InkCanvasViewport extends StatefulWidget {
     required this.activeShape,
     required this.stylus,
     required this.zoom,
+    this.fitTriggerId = 0,
+    this.fitRequest = CanvasFitRequest.none,
     required this.selectedObjectId,
     required this.selectedStrokeIds,
     this.onClearSelection,
+    this.onZoomChanged,
     required this.onCommitStroke,
     required this.onEraseStrokes,
     required this.onSelectStrokes,
     required this.onAddObject,
     required this.onUpdateObject,
     required this.onSelectObject,
-    this.onMoveSelection,
+    this.onEditObject,
     this.onTapPlaceTool,
+    this.onContextMenuRequest,
   });
 
   @override
@@ -67,19 +78,35 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   Offset _rulerOrigin = const Offset(110, 240);
   double _rulerAngle = 0.0;
   int? _activePointerId;
+  bool _barrelLassoActive = false;
+  bool _hasCenteredInitial = false;
+  Size _lastViewportSize = Size.zero;
+  String? _lastCenteredPageId;
+  double _internalZoom = 1.0;
+
+  static const double _outerPad = 32.0;
 
   @override
   void didUpdateWidget(covariant InkCanvasViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((oldWidget.zoom - widget.zoom).abs() > 0.001) {
-      final current = _transformCtrl.value.clone();
-      final tx = current.storage[12];
-      final ty = current.storage[13];
-      _transformCtrl.value = Matrix4.identity()
-        ..setEntry(0, 0, widget.zoom)
-        ..setEntry(1, 1, widget.zoom)
-        ..setEntry(0, 3, tx)
-        ..setEntry(1, 3, ty);
+
+    if (oldWidget.page.id != widget.page.id ||
+        oldWidget.page.paperConfig.width != widget.page.paperConfig.width ||
+        oldWidget.page.paperConfig.height != widget.page.paperConfig.height) {
+      _hasCenteredInitial = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _lastViewportSize != Size.zero) {
+          _applyFit(CanvasFitRequest.centerPage, _lastViewportSize);
+        }
+      });
+    } else if (oldWidget.fitTriggerId != widget.fitTriggerId &&
+        widget.fitRequest != CanvasFitRequest.none &&
+        _lastViewportSize != Size.zero) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _applyFit(widget.fitRequest, _lastViewportSize);
+      });
+    } else if ((widget.zoom - _internalZoom).abs() > 0.005) {
+      _zoomAroundViewportCenter(widget.zoom);
     }
   }
 
@@ -89,6 +116,87 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
     super.dispose();
   }
 
+  void _applyFit(CanvasFitRequest mode, Size viewport) {
+    if (viewport.width <= 0 || viewport.height <= 0) return;
+    final paper = widget.page.paperConfig;
+    double targetScale;
+    switch (mode) {
+      case CanvasFitRequest.fitWidth:
+        targetScale = ((viewport.width - 56) / paper.width).clamp(0.30, 4.0);
+      case CanvasFitRequest.fitPage:
+        targetScale = math
+            .min((viewport.width - 56) / paper.width, (viewport.height - 56) / paper.height)
+            .clamp(0.30, 4.0);
+      case CanvasFitRequest.actual100:
+        targetScale = 1.0;
+      case CanvasFitRequest.centerPage:
+      case CanvasFitRequest.none:
+        targetScale = paper.pageMode == 'canvas'
+            ? math.min(0.85, ((viewport.width - 64) / paper.width).clamp(0.35, 1.0))
+            : (viewport.width < paper.width + 64
+                ? ((viewport.width - 48) / paper.width).clamp(0.42, 1.0)
+                : 1.0);
+    }
+
+    final scaledPaperW = paper.width * targetScale;
+    final scaledPaperH = paper.height * targetScale;
+    final tx = (viewport.width - scaledPaperW) * 0.5 - _outerPad * targetScale;
+    final ty = scaledPaperH < viewport.height - 32
+        ? (viewport.height - scaledPaperH) * 0.5 - _outerPad * targetScale
+        : 20.0 - _outerPad * targetScale;
+
+    _internalZoom = targetScale;
+    _transformCtrl.value = Matrix4.identity()
+      ..setEntry(0, 0, targetScale)
+      ..setEntry(1, 1, targetScale)
+      ..setEntry(0, 3, tx)
+      ..setEntry(1, 3, ty);
+    _hasCenteredInitial = true;
+    _lastCenteredPageId = widget.page.id;
+    widget.onZoomChanged?.call(targetScale);
+  }
+
+  void _zoomAroundViewportCenter(double nextScale) {
+    final clamped = nextScale.clamp(0.30, 5.0);
+    final center = _lastViewportSize == Size.zero
+        ? const Offset(400, 300)
+        : Offset(_lastViewportSize.width * 0.5, _lastViewportSize.height * 0.5);
+    _zoomAroundFocalPoint(clamped, center);
+  }
+
+  void _zoomAroundFocalPoint(double nextScale, Offset viewportFocal) {
+    final clamped = nextScale.clamp(0.30, 5.0);
+    final m = _transformCtrl.value;
+    final curScale = m.getMaxScaleOnAxis();
+    if (curScale <= 0) return;
+
+    final curTx = m.storage[12];
+    final curTy = m.storage[13];
+    final sceneX = (viewportFocal.dx - curTx) / curScale;
+    final sceneY = (viewportFocal.dy - curTy) / curScale;
+
+    final nextTx = viewportFocal.dx - sceneX * clamped;
+    final nextTy = viewportFocal.dy - sceneY * clamped;
+
+    _internalZoom = clamped;
+    _transformCtrl.value = Matrix4.identity()
+      ..setEntry(0, 0, clamped)
+      ..setEntry(1, 1, clamped)
+      ..setEntry(0, 3, nextTx)
+      ..setEntry(1, 3, nextTy);
+    widget.onZoomChanged?.call(clamped);
+  }
+
+  void _handleViewportPointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) {
+      final dy = event.scrollDelta.dy;
+      if (dy.abs() < 0.01) return;
+      final factor = math.exp(-dy * 0.0018);
+      final curScale = _transformCtrl.value.getMaxScaleOnAxis();
+      _zoomAroundFocalPoint(curScale * factor, event.localPosition);
+    }
+  }
+
   bool _shouldAcceptInkPointer(PointerEvent event) {
     if (widget.stylus.deviceMode == DeviceInputMode.tablet) {
       if (widget.stylus.penOnlyMode) {
@@ -96,7 +204,6 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
             event.kind == PointerDeviceKind.invertedStylus;
       }
       if (widget.stylus.palmRejection && event.kind == PointerDeviceKind.touch) {
-        // Large touch contacts are palms; finger navigation goes to InteractiveViewer.
         return event.radiusMajor < 18.0 && !widget.stylus.touchNavigation;
       }
     }
@@ -135,11 +242,33 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   }
 
   void _onPointerDown(PointerDownEvent e) {
-    if (!_shouldAcceptInkPointer(e)) return;
+    final isMouseRightClick =
+        e.kind == PointerDeviceKind.mouse && (e.buttons & kSecondaryMouseButton) != 0;
+    final isStylusBarrel =
+        e.kind == PointerDeviceKind.stylus && (e.buttons & kSecondaryStylusButton) != 0;
+    final isInvertedEraser = e.kind == PointerDeviceKind.invertedStylus;
 
-    // Inverted stylus or barrel secondary button switches momentarily to eraser.
-    final isBarrelErase = e.kind == PointerDeviceKind.invertedStylus ||
-        (e.buttons & kSecondaryStylusButton) != 0;
+    if (isMouseRightClick) {
+      widget.onContextMenuRequest?.call(e.localPosition, e.position);
+      return;
+    }
+
+    if (isStylusBarrel) {
+      if (widget.stylus.barrelAction == 'menu') {
+        widget.onContextMenuRequest?.call(e.localPosition, e.position);
+        return;
+      }
+      if (widget.stylus.barrelAction == 'lasso') {
+        _activePointerId = e.pointer;
+        _barrelLassoActive = true;
+        setState(() {
+          _lassoPoints = [e.localPosition];
+        });
+        return;
+      }
+    }
+
+    if (!_shouldAcceptInkPointer(e)) return;
 
     if (widget.activeTool == ActiveTool.text ||
         widget.activeTool == ActiveTool.latex ||
@@ -149,7 +278,9 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
     }
 
     _activePointerId = e.pointer;
-    if (isBarrelErase || widget.activeTool == ActiveTool.eraser) {
+    if (isInvertedEraser ||
+        (isStylusBarrel && widget.stylus.barrelAction == 'eraser') ||
+        widget.activeTool == ActiveTool.eraser) {
       _eraseAt(e.localPosition);
       return;
     }
@@ -178,15 +309,17 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
 
   void _onPointerMove(PointerMoveEvent e) {
     if (_activePointerId != e.pointer) return;
+    final isStylusBarrel =
+        e.kind == PointerDeviceKind.stylus && (e.buttons & kSecondaryStylusButton) != 0;
     final isBarrelErase = e.kind == PointerDeviceKind.invertedStylus ||
-        (e.buttons & kSecondaryStylusButton) != 0;
+        (isStylusBarrel && widget.stylus.barrelAction == 'eraser');
 
     if (isBarrelErase || widget.activeTool == ActiveTool.eraser) {
       _eraseAt(e.localPosition);
       return;
     }
 
-    if (widget.activeTool == ActiveTool.lasso) {
+    if (_barrelLassoActive || widget.activeTool == ActiveTool.lasso) {
       setState(() {
         _lassoPoints = [..._lassoPoints, e.localPosition];
       });
@@ -225,7 +358,8 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
     if (_activePointerId != e.pointer) return;
     _activePointerId = null;
 
-    if (widget.activeTool == ActiveTool.lasso) {
+    if (_barrelLassoActive || widget.activeTool == ActiveTool.lasso) {
+      _barrelLassoActive = false;
       _commitLasso();
       return;
     }
@@ -312,7 +446,16 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
     for (final s in widget.page.strokes) {
       final cx = s.bbox.x + s.bbox.width * 0.5;
       final cy = s.bbox.y + s.bbox.height * 0.5;
-      if (_pointInPolygon(Offset(cx, cy), poly)) {
+      var matched = _pointInPolygon(Offset(cx, cy), poly);
+      if (!matched) {
+        for (final p in s.points) {
+          if (_pointInPolygon(Offset(p.x, p.y), poly)) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (matched) {
         selected.add(s.id);
       }
     }
@@ -340,159 +483,179 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
     final paper = widget.page.paperConfig;
     final panEnabled = widget.activeTool == ActiveTool.pan ||
         (widget.stylus.deviceMode == DeviceInputMode.tablet && widget.stylus.touchNavigation);
+    final isCanvasMode = paper.pageMode == 'canvas';
 
-    return InteractiveViewer(
-      transformationController: _transformCtrl,
-      constrained: false,
-      minScale: 0.35,
-      maxScale: 4.5,
-      panEnabled: panEnabled,
-      scaleEnabled: true,
-      boundaryMargin: const EdgeInsets.all(240),
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Listener(
-          behavior: HitTestBehavior.opaque,
-            onPointerDown: _onPointerDown,
-            onPointerMove: _onPointerMove,
-            onPointerUp: _onPointerUp,
-            child: Container(
-              width: paper.width,
-              height: paper.height,
-              decoration: BoxDecoration(
-                color: hexToColor(paper.backgroundColor, fallback: Colors.white),
-                borderRadius: BorderRadius.circular(4),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.14),
-                    blurRadius: 22,
-                    offset: const Offset(0, 8),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewport = Size(constraints.maxWidth, constraints.maxHeight);
+        final viewportChanged = (_lastViewportSize.width - viewport.width).abs() > 2 ||
+            (_lastViewportSize.height - viewport.height).abs() > 2;
+        _lastViewportSize = viewport;
+
+        if ((!_hasCenteredInitial || _lastCenteredPageId != widget.page.id || viewportChanged) &&
+            viewport.width > 0 &&
+            viewport.height > 0 &&
+            !_hasCenteredInitial) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              _applyFit(CanvasFitRequest.centerPage, viewport);
+            }
+          });
+        }
+
+        return Listener(
+          onPointerSignal: _handleViewportPointerSignal,
+          child: InteractiveViewer(
+            transformationController: _transformCtrl,
+            constrained: false,
+            minScale: 0.30,
+            maxScale: 5.0,
+            panEnabled: panEnabled,
+            scaleEnabled: true,
+            boundaryMargin: EdgeInsets.all(isCanvasMode ? 2400 : 1200),
+            onInteractionUpdate: (_) {
+              final curScale = _transformCtrl.value.getMaxScaleOnAxis();
+              if ((curScale - _internalZoom).abs() > 0.01) {
+                _internalZoom = curScale;
+                widget.onZoomChanged?.call(curScale);
+              }
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(_outerPad),
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: _onPointerDown,
+                onPointerMove: _onPointerMove,
+                onPointerUp: _onPointerUp,
+                child: Container(
+                  width: paper.width,
+                  height: paper.height,
+                  decoration: BoxDecoration(
+                    color: hexToColor(paper.backgroundColor, fallback: Colors.white),
+                    borderRadius: BorderRadius.circular(isCanvasMode ? 8 : 4),
+                    border: isCanvasMode
+                        ? Border.all(
+                            color: hexToColor(paper.gridColor).withValues(alpha: 0.65),
+                            width: 1.5,
+                          )
+                        : null,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: isCanvasMode ? 0.08 : 0.16),
+                        blurRadius: isCanvasMode ? 14 : 26,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    // 1. Paper template background (crisp vector lines at any zoom)
-                    Positioned.fill(
-                      child: CustomPaint(
-                        painter: _PaperBackgroundPainter(paper: paper),
-                      ),
-                    ),
-
-                    // 2. Vector Ink Strokes + Active Stroke + Lasso + Shape preview
-                    Positioned.fill(
-                      child: CustomPaint(
-                        painter: _VectorInkPainter(
-                          strokes: widget.page.strokes,
-                          activePoints: _activePoints,
-                          activePenTool: widget.penTool,
-                          activeColor: widget.penColor,
-                          activeWidth: widget.penWidth,
-                          activeLineStyle: widget.lineStyle,
-                          pressureCurve: widget.stylus.pressureCurve,
-                          selectedStrokeIds: widget.selectedStrokeIds,
-                          lassoPoints: _lassoPoints,
-                          shapeStart: _shapeStart,
-                          shapeEnd: _shapeEnd,
-                          activeShape: widget.activeShape,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(isCanvasMode ? 8 : 4),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        // 1. Paper / Canvas template background (vector lines)
+                        Positioned.fill(
+                          child: CustomPaint(
+                            painter: _PaperBackgroundPainter(paper: paper),
+                          ),
                         ),
-                      ),
-                    ),
 
-                    // 3. Vector Canvas Objects (Text, LaTeX, Function Plots, Geometric Shapes)
-                    ...widget.page.objects.map((obj) {
-                      final isSelected = obj.id == widget.selectedObjectId;
-                      return Positioned(
-                        left: obj.x,
-                        top: obj.y,
-                        child: GestureDetector(
-                          onTap: () => widget.onSelectObject(obj.id),
-                          onPanUpdate: (d) {
-                            widget.onUpdateObject(_moveObject(obj, d.delta.dx, d.delta.dy));
-                          },
-                          child: _buildCanvasObjectWidget(obj, isSelected),
-                        ),
-                      );
-                    }),
-
-                    // 4. Calibrated Engineering Ruler Overlay
-                    if (widget.activeTool == ActiveTool.ruler)
-                      Positioned(
-                        left: _rulerOrigin.dx,
-                        top: _rulerOrigin.dy,
-                        child: GestureDetector(
-                          onPanUpdate: (d) {
-                            setState(() {
-                              _rulerOrigin += d.delta;
-                            });
-                          },
-                          child: Transform.rotate(
-                            angle: _rulerAngle,
-                            alignment: Alignment.topLeft,
-                            child: Container(
-                              width: 420,
-                              height: 46,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF8FAFC).withValues(alpha: 0.9),
-                                border: Border.all(color: const Color(0xFF475569)),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: CustomPaint(
-                                      painter: _RulerTicksPainter(unit: widget.stylus.unit),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Rotate ruler 15°',
-                                    icon: const Icon(Icons.rotate_right, size: 16),
-                                    onPressed: () {
-                                      setState(() {
-                                        _rulerAngle += math.pi / 12;
-                                      });
-                                    },
-                                  ),
-                                ],
-                              ),
+                        // 2. Vector Ink Strokes + Active Stroke + Lasso + Shape preview
+                        Positioned.fill(
+                          child: CustomPaint(
+                            painter: _VectorInkPainter(
+                              strokes: widget.page.strokes,
+                              activePoints: _activePoints,
+                              activePenTool: widget.penTool,
+                              activeColor: widget.penColor,
+                              activeWidth: widget.penWidth,
+                              activeLineStyle: widget.lineStyle,
+                              pressureCurve: widget.stylus.pressureCurve,
+                              selectedStrokeIds: widget.selectedStrokeIds,
+                              lassoPoints: _lassoPoints,
+                              shapeStart: _shapeStart,
+                              shapeEnd: _shapeEnd,
+                              activeShape: widget.activeShape,
                             ),
                           ),
                         ),
-                      ),
-                  ],
+
+                        // 3. Vector Canvas Objects (Text, LaTeX, Function Plots, Shapes)
+                        ...widget.page.objects.map((obj) {
+                          final isSelected = obj.id == widget.selectedObjectId;
+                          return Positioned(
+                            left: obj.x,
+                            top: obj.y,
+                            child: GestureDetector(
+                              onTap: () => widget.onSelectObject(obj.id),
+                              onDoubleTap: () => widget.onEditObject?.call(obj),
+                              onPanUpdate: (d) {
+                                widget.onUpdateObject(_moveObject(obj, d.delta.dx, d.delta.dy));
+                              },
+                              child: _buildCanvasObjectWidget(obj, isSelected),
+                            ),
+                          );
+                        }),
+
+                        // 4. Calibrated Engineering Ruler Overlay
+                        if (widget.activeTool == ActiveTool.ruler)
+                          Positioned(
+                            left: _rulerOrigin.dx,
+                            top: _rulerOrigin.dy,
+                            child: GestureDetector(
+                              onPanUpdate: (d) {
+                                setState(() {
+                                  _rulerOrigin += d.delta;
+                                });
+                              },
+                              child: Transform.rotate(
+                                angle: _rulerAngle,
+                                alignment: Alignment.topLeft,
+                                child: Container(
+                                  width: 420,
+                                  height: 46,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8FAFC).withValues(alpha: 0.9),
+                                    border: Border.all(color: const Color(0xFF475569)),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: CustomPaint(
+                                          painter: _RulerTicksPainter(unit: widget.stylus.unit),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Rotate ruler 15°',
+                                        icon: const Icon(Icons.rotate_right, size: 16),
+                                        onPressed: () {
+                                          setState(() {
+                                            _rulerAngle += math.pi / 12;
+                                          });
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
+        );
+      },
     );
   }
 
   CanvasObject _moveObject(CanvasObject obj, double dx, double dy) {
     return switch (obj) {
-      TextCanvasObject t => TextCanvasObject(
-          id: t.id,
-          x: t.x + dx,
-          y: t.y + dy,
-          width: t.width,
-          height: t.height,
-          text: t.text,
-          fontSize: t.fontSize,
-          color: t.color,
-        ),
-      LatexCanvasObject l => LatexCanvasObject(
-          id: l.id,
-          x: l.x + dx,
-          y: l.y + dy,
-          width: l.width,
-          height: l.height,
-          latex: l.latex,
-          fontSize: l.fontSize,
-          color: l.color,
-        ),
+      TextCanvasObject t => t.copyWith(x: t.x + dx, y: t.y + dy),
+      LatexCanvasObject l => l.copyWith(x: l.x + dx, y: l.y + dy),
       PlotCanvasObject p => PlotCanvasObject(
           id: p.id,
           x: p.x + dx,
@@ -525,9 +688,10 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
     switch (obj) {
       case TextCanvasObject t:
         return Container(
-          width: math.max(120, t.width),
+          constraints: BoxConstraints(minWidth: math.max(120, t.width)),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
+            color: selected ? const Color(0xFFEEF2FF).withValues(alpha: 0.55) : Colors.transparent,
             border: Border.all(
               color: selected ? const Color(0xFF4338CA) : Colors.transparent,
               width: 1.5,
@@ -536,10 +700,10 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
           ),
           child: Text(
             t.text,
-            style: TextStyle(
+            style: resolveCanvasTextStyle(
+              fontFamily: t.fontFamily,
               fontSize: t.fontSize,
               color: hexToColor(t.color),
-              height: 1.35,
             ),
           ),
         );
@@ -556,7 +720,8 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
           ),
           child: Math.tex(
             l.latex,
-            textStyle: TextStyle(
+            textStyle: resolveCanvasTextStyle(
+              fontFamily: l.fontFamily,
               fontSize: l.fontSize,
               color: hexToColor(l.color),
             ),
@@ -579,32 +744,46 @@ class _PaperBackgroundPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final baseColor = hexToColor(paper.gridColor);
     final linePaint = Paint()
-      ..color = hexToColor(paper.gridColor).withValues(alpha: paper.gridOpacity.clamp(0.1, 1.0))
-      ..strokeWidth = 0.8;
+      ..color = baseColor.withValues(alpha: paper.gridOpacity.clamp(0.1, 1.0))
+      ..strokeWidth = 0.85;
+    final majorPaint = Paint()
+      ..color = baseColor.withValues(alpha: (paper.gridOpacity * 1.35).clamp(0.18, 1.0))
+      ..strokeWidth = 1.35;
 
     final step = paper.gridSpacing.clamp(12.0, 96.0);
-    if (paper.templateId == 'ruled' || paper.templateId == 'grid' || paper.templateId == 'cornell') {
+    if (paper.templateId == 'ruled' ||
+        paper.templateId == 'grid' ||
+        paper.templateId == 'cornell' ||
+        paper.templateId == 'engineering') {
+      var idx = 0;
       for (var y = step; y < size.height; y += step) {
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
+        final isMajor = paper.templateId == 'engineering' && idx % 5 == 0;
+        canvas.drawLine(Offset(0, y), Offset(size.width, y), isMajor ? majorPaint : linePaint);
+        idx++;
       }
     }
-    if (paper.templateId == 'grid') {
+    if (paper.templateId == 'grid' || paper.templateId == 'engineering') {
+      var idx = 0;
       for (var x = step; x < size.width; x += step) {
-        canvas.drawLine(Offset(x, 0), Offset(x, size.height), linePaint);
+        final isMajor = paper.templateId == 'engineering' && idx % 5 == 0;
+        canvas.drawLine(Offset(x, 0), Offset(x, size.height), isMajor ? majorPaint : linePaint);
+        idx++;
       }
     }
     if (paper.templateId == 'dotted') {
       final dotPaint = Paint()
-        ..color = hexToColor(paper.gridColor).withValues(alpha: paper.gridOpacity.clamp(0.15, 1.0));
+        ..color = baseColor.withValues(alpha: paper.gridOpacity.clamp(0.15, 1.0));
       for (var y = step; y < size.height; y += step) {
         for (var x = step; x < size.width; x += step) {
-          canvas.drawCircle(Offset(x, y), 1.1, dotPaint);
+          canvas.drawCircle(Offset(x, y), 1.15, dotPaint);
         }
       }
     }
-    if (paper.showMargins || paper.templateId == 'cornell') {
-      final marginX = paper.templateId == 'cornell' ? 140.0 : 68.0;
+    if ((paper.showMargins || paper.templateId == 'cornell') && paper.pageMode != 'canvas') {
+      final marginX =
+          paper.templateId == 'cornell' ? math.max(140.0, paper.marginLeft) : paper.marginLeft;
       canvas.drawLine(
         Offset(marginX, 0),
         Offset(marginX, size.height),
@@ -713,7 +892,7 @@ class _VectorInkPainter extends CustomPainter {
         Paint()
           ..color = const Color(0xFF4338CA)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.2,
+          ..strokeWidth = 1.4,
       );
     }
   }
@@ -771,9 +950,15 @@ class _VectorInkPainter extends CustomPainter {
       canvas.drawPath(
         path,
         Paint()
+          ..color = const Color(0xFF4338CA).withValues(alpha: 0.10)
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawPath(
+        path,
+        Paint()
           ..color = const Color(0xFF4338CA)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5,
+          ..strokeWidth = 1.6,
       );
     }
 
@@ -864,7 +1049,7 @@ class _RulerTicksPainter extends CustomPainter {
       ..strokeWidth = 1.0;
     final stepPx = switch (unit) {
       MeasurementUnit.px => 20.0,
-      MeasurementUnit.mm => 96.0 / 25.4 * 5.0, // every 5mm
+      MeasurementUnit.mm => 96.0 / 25.4 * 5.0,
       MeasurementUnit.cm => 96.0 / 2.54 * 0.5,
       MeasurementUnit.pt => 96.0 / 72.0 * 18.0,
     };
