@@ -1250,16 +1250,17 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.text_decrease, size: 17),
                         onPressed: () {
-                          final nextSz = selObj is TextCanvasObject
-                              ? math.max(8.0, selObj.fontSize - 2)
-                              : math.max(10.0, (selObj as LatexCanvasObject).fontSize - 2);
-                          final updated = selObj is TextCanvasObject
-                              ? selObj.copyWith(fontSize: nextSz)
-                              : (selObj as LatexCanvasObject).copyWith(fontSize: nextSz);
+                          final current = selObj;
+                          if (current == null) return;
+                          final CanvasObject updated = current is TextCanvasObject
+                              ? current.copyWith(fontSize: math.max(8.0, current.fontSize - 2))
+                              : current is LatexCanvasObject
+                                  ? current.copyWith(fontSize: math.max(10.0, current.fontSize - 2))
+                                  : current;
                           _mutateCurrentPage(
                             _currentPage.copyWith(
                               objects: _currentPage.objects
-                                  .map((o) => o.id == selObj.id ? updated : o)
+                                  .map((o) => o.id == current.id ? updated : o)
                                   .toList(),
                             ),
                           );
@@ -1273,16 +1274,17 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.text_increase, size: 17),
                         onPressed: () {
-                          final nextSz = selObj is TextCanvasObject
-                              ? math.min(96.0, selObj.fontSize + 2)
-                              : math.min(96.0, (selObj as LatexCanvasObject).fontSize + 2);
-                          final updated = selObj is TextCanvasObject
-                              ? selObj.copyWith(fontSize: nextSz)
-                              : (selObj as LatexCanvasObject).copyWith(fontSize: nextSz);
+                          final current = selObj;
+                          if (current == null) return;
+                          final CanvasObject updated = current is TextCanvasObject
+                              ? current.copyWith(fontSize: math.min(96.0, current.fontSize + 2))
+                              : current is LatexCanvasObject
+                                  ? current.copyWith(fontSize: math.min(96.0, current.fontSize + 2))
+                                  : current;
                           _mutateCurrentPage(
                             _currentPage.copyWith(
                               objects: _currentPage.objects
-                                  .map((o) => o.id == selObj.id ? updated : o)
+                                  .map((o) => o.id == current.id ? updated : o)
                                   .toList(),
                             ),
                           );
