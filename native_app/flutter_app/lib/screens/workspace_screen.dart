@@ -1292,7 +1292,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         },
                       ),
                       TextButton.icon(
-                        onPressed: () => _editCanvasObject(selObj),
+                        onPressed: () {
+                          final current = selObj;
+                          if (current != null) _editCanvasObject(current);
+                        },
                         icon: const Icon(Icons.edit_outlined, size: 16),
                         label: const Text('Edit'),
                       ),
