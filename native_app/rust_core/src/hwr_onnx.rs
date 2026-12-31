@@ -24,6 +24,7 @@ pub struct HwrModelStatus {
 pub struct OfflineHwrEngine {
     models_dir: PathBuf,
     env: Option<Environment>,
+    models_loaded: bool,
     paddle_session: Option<Session>,
     paddle_vocab: Vec<String>,
     trocr_encoder: Option<Session>,
@@ -37,10 +38,10 @@ pub struct OfflineHwrEngine {
 impl OfflineHwrEngine {
     pub fn new(models_dir: impl AsRef<Path>) -> Self {
         let dir = models_dir.as_ref().to_path_buf();
-        let env = ort::init().with_name("eulerpad").build().ok();
-        let mut engine = Self {
+        Self {
             models_dir: dir,
-            env,
+            env: None,
+            models_loaded: false,
             paddle_session: None,
             paddle_vocab: Vec::new(),
             trocr_encoder: None,
@@ -49,19 +50,27 @@ impl OfflineHwrEngine {
             latex_encoder: None,
             latex_decoder: None,
             latex_vocab: Vec::new(),
-        };
-        engine.reload_models();
-        engine
+        }
+    }
+
+    pub fn ensure_loaded(&mut self) {
+        if !self.models_loaded {
+            self.reload_models();
+            self.models_loaded = true;
+        }
     }
 
     pub fn reload_models(&mut self) {
+        if self.env.is_none() {
+            self.env = ort::init().with_name("eulerpad").build().ok();
+        }
         let Some(env) = self.env.as_ref() else {
             return;
         };
 
         let paddle_onnx = self.models_dir.join("en_PP-OCRv4_rec_infer.onnx");
         let paddle_dict = self.models_dir.join("en_dict.txt");
-        if paddle_onnx.is_file() && paddle_dict.is_file() {
+        if self.paddle_session.is_none() && paddle_onnx.is_file() && paddle_dict.is_file() {
             if let (Ok(sess), Ok(dict_raw)) = (
                 Self::load_session(env, &paddle_onnx),
                 fs::read_to_string(&paddle_dict),
@@ -74,7 +83,11 @@ impl OfflineHwrEngine {
         let trocr_enc = self.models_dir.join("trocr_encoder_int8.onnx");
         let trocr_dec = self.models_dir.join("trocr_decoder_int8.onnx");
         let trocr_tok = self.models_dir.join("trocr_tokenizer.json");
-        if trocr_enc.is_file() && trocr_dec.is_file() && trocr_tok.is_file() {
+        if self.trocr_encoder.is_none()
+            && trocr_enc.is_file()
+            && trocr_dec.is_file()
+            && trocr_tok.is_file()
+        {
             if let (Ok(enc), Ok(dec), Ok(tok)) = (
                 Self::load_session(env, &trocr_enc),
                 Self::load_session(env, &trocr_dec),
@@ -89,7 +102,11 @@ impl OfflineHwrEngine {
         let latex_enc = self.models_dir.join("rapid_latex_encoder.onnx");
         let latex_dec = self.models_dir.join("rapid_latex_decoder.onnx");
         let latex_tok = self.models_dir.join("latex_tokenizer.json");
-        if latex_enc.is_file() && latex_dec.is_file() && latex_tok.is_file() {
+        if self.latex_encoder.is_none()
+            && latex_enc.is_file()
+            && latex_dec.is_file()
+            && latex_tok.is_file()
+        {
             if let (Ok(enc), Ok(dec), Ok(tok)) = (
                 Self::load_session(env, &latex_enc),
                 Self::load_session(env, &latex_dec),
@@ -103,9 +120,17 @@ impl OfflineHwrEngine {
     }
 
     pub fn status(&self) -> HwrModelStatus {
-        let paddle = self.paddle_session.is_some();
-        let trocr = self.trocr_encoder.is_some() && self.trocr_decoder.is_some();
-        let latex = self.latex_encoder.is_some() && self.latex_decoder.is_some();
+        let paddle = self.paddle_session.is_some()
+            || (self.models_dir.join("en_PP-OCRv4_rec_infer.onnx").is_file()
+                && self.models_dir.join("en_dict.txt").is_file());
+        let trocr = (self.trocr_encoder.is_some() && self.trocr_decoder.is_some())
+            || (self.models_dir.join("trocr_encoder_int8.onnx").is_file()
+                && self.models_dir.join("trocr_decoder_int8.onnx").is_file()
+                && self.models_dir.join("trocr_tokenizer.json").is_file());
+        let latex = (self.latex_encoder.is_some() && self.latex_decoder.is_some())
+            || (self.models_dir.join("rapid_latex_encoder.onnx").is_file()
+                && self.models_dir.join("rapid_latex_decoder.onnx").is_file()
+                && self.models_dir.join("latex_tokenizer.json").is_file());
 
         let (active_backend, estimated_size_mb) = if trocr && paddle && latex {
             ("Embedded TrOCR INT8 + PP-OCRv4 + RapidLaTeXOCR (ONNX)".to_string(), 198)
@@ -244,6 +269,8 @@ impl OfflineHwrEngine {
                 line_count: 0,
             };
         }
+
+        self.ensure_loaded();
 
         let lines = segment_strokes_into_lines(strokes);
         let line_count = lines.len().max(1);

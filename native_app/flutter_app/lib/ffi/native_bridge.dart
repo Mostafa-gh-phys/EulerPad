@@ -92,6 +92,9 @@ class NativeBridge {
 
   Future<HwrStatus> initialize() async {
     final supportDir = await getApplicationSupportDirectory();
+    if (!supportDir.existsSync()) {
+      supportDir.createSync(recursive: true);
+    }
     final dbFile = File('${supportDir.path}${Platform.pathSeparator}eulerpad.sqlite3');
     final modelsDir = _resolveModelsDirectory(supportDir);
     _modelsDir = modelsDir.path;
