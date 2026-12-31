@@ -75,8 +75,8 @@ jobs:
         run: |
           MODELS_DIR="native_app/flutter_app/build/linux/x64/release/bundle/onnx_models"
           mkdir -p "${MODELS_DIR}"
-          curl -fSL -o "${MODELS_DIR}/en_PP-OCRv4_rec_infer.onnx" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/en_PP-OCRv4_rec_infer.onnx"
-          curl -fSL -o "${MODELS_DIR}/en_dict.txt" "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/ppocr/utils/en_dict.txt"
+          curl -fSL -o "${MODELS_DIR}/en_PP-OCRv4_rec_infer.onnx" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/rec/english/model.onnx"
+          curl -fSL -o "${MODELS_DIR}/en_dict.txt" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/rec/english/dict.txt"
           curl -fSL -o "${MODELS_DIR}/trocr_encoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/encoder_model_quantized.onnx"
           curl -fSL -o "${MODELS_DIR}/trocr_decoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/decoder_model_quantized.onnx"
           curl -fSL -o "${MODELS_DIR}/trocr_tokenizer.json" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/tokenizer.json"
@@ -151,8 +151,8 @@ jobs:
           $relDir = "native_app\flutter_app\build\windows\x64\runner\Release"
           $modelsDir = "$relDir\onnx_models"
           New-Item -ItemType Directory -Force -Path $modelsDir | Out-Null
-          curl.exe -fSL -o "$modelsDir\en_PP-OCRv4_rec_infer.onnx" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/en_PP-OCRv4_rec_infer.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          curl.exe -fSL -o "$modelsDir\en_dict.txt" "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/ppocr/utils/en_dict.txt" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\en_PP-OCRv4_rec_infer.onnx" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/rec/english/model.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\en_dict.txt" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/rec/english/dict.txt" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           curl.exe -fSL -o "$modelsDir\trocr_encoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/encoder_model_quantized.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           curl.exe -fSL -o "$modelsDir\trocr_decoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/decoder_model_quantized.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           curl.exe -fSL -o "$modelsDir\trocr_tokenizer.json" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/tokenizer.json" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

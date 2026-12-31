@@ -66,13 +66,8 @@ impl OfflineHwrEngine {
                 Self::load_session(env, &paddle_onnx),
                 fs::read_to_string(&paddle_dict),
             ) {
-                let mut vocab = vec!["".to_string()]; // index 0 = CTC blank
-                for line in dict_raw.lines() {
-                    vocab.push(line.to_string());
-                }
-                vocab.push(" ".to_string());
                 self.paddle_session = Some(sess);
-                self.paddle_vocab = vocab;
+                self.paddle_vocab = Self::parse_paddle_dict_lines(&dict_raw);
             }
         }
 
@@ -117,13 +112,13 @@ impl OfflineHwrEngine {
         } else if trocr && latex {
             ("TrOCR-Small INT8 + RapidLaTeXOCR (ONNX)".to_string(), 196)
         } else if trocr && paddle {
-            ("TrOCR-Small Handwritten INT8 + PP-OCRv4 (ONNX)".to_string(), 127)
+            ("TrOCR-Small Handwritten INT8 + PP-OCRv4 (ONNX)".to_string(), 68)
         } else if trocr {
-            ("TrOCR-Small Handwritten INT8 (ONNX)".to_string(), 114)
+            ("TrOCR-Small Handwritten INT8 (ONNX)".to_string(), 60)
         } else if paddle && latex {
-            ("PP-OCRv4 + RapidLaTeXOCR (ONNX)".to_string(), 105)
+            ("PP-OCRv4 + RapidLaTeXOCR (ONNX)".to_string(), 98)
         } else if paddle {
-            ("PaddleOCR PP-OCRv4 CTC (ONNX)".to_string(), 15)
+            ("PaddleOCR PP-OCRv4 CTC (ONNX)".to_string(), 8)
         } else {
             ("Rust Geometric Fallback (No ONNX models detected)".to_string(), 0)
         };
@@ -135,6 +130,34 @@ impl OfflineHwrEngine {
             rapid_latex_ready: latex,
             active_backend,
             estimated_size_mb,
+        }
+    }
+
+    fn parse_paddle_dict_lines(raw: &str) -> Vec<String> {
+        let mut lines: Vec<String> = raw
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .collect();
+        if lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        lines
+    }
+
+    fn resolve_paddle_token(vocab: &[String], best_idx: usize, classes: usize) -> Option<&str> {
+        if best_idx == 0 {
+            return None;
+        }
+        if vocab.len() == classes {
+            vocab.get(best_idx).map(|s| s.as_str())
+        } else if vocab.len() + 2 == classes {
+            if best_idx == classes - 1 {
+                Some(" ")
+            } else {
+                vocab.get(best_idx - 1).map(|s| s.as_str())
+            }
+        } else {
+            vocab.get(best_idx - 1).map(|s| s.as_str())
         }
     }
 
@@ -345,7 +368,7 @@ impl OfflineHwrEngine {
                 }
             }
             if best_idx != 0 && best_idx != prev_idx {
-                if let Some(ch) = self.paddle_vocab.get(best_idx) {
+                if let Some(ch) = Self::resolve_paddle_token(&self.paddle_vocab, best_idx, classes) {
                     decoded.push_str(ch);
                 }
             }
@@ -819,5 +842,23 @@ mod tests {
         let v2 = OfflineHwrEngine::parse_hf_tokenizer_json(arr_json).unwrap();
         assert_eq!(v2[1], " Euler");
         assert_eq!(v2[2], "Pad");
+    }
+
+    #[test]
+    fn resolves_both_indexed_and_raw_paddle_dicts() {
+        // Case 1: dict already includes blank '#' at index 0 and trailing ' ' (classes == lines.len())
+        let preindexed = OfflineHwrEngine::parse_paddle_dict_lines("#\n0\nA\n \n");
+        assert_eq!(preindexed.len(), 4);
+        assert_eq!(OfflineHwrEngine::resolve_paddle_token(&preindexed, 0, 4), None);
+        assert_eq!(OfflineHwrEngine::resolve_paddle_token(&preindexed, 1, 4), Some("0"));
+        assert_eq!(OfflineHwrEngine::resolve_paddle_token(&preindexed, 2, 4), Some("A"));
+        assert_eq!(OfflineHwrEngine::resolve_paddle_token(&preindexed, 3, 4), Some(" "));
+
+        // Case 2: raw PaddleOCR dict without blank or space (classes == lines.len() + 2)
+        let raw = OfflineHwrEngine::parse_paddle_dict_lines("0\nA\n");
+        assert_eq!(OfflineHwrEngine::resolve_paddle_token(&raw, 0, 4), None);
+        assert_eq!(OfflineHwrEngine::resolve_paddle_token(&raw, 1, 4), Some("0"));
+        assert_eq!(OfflineHwrEngine::resolve_paddle_token(&raw, 2, 4), Some("A"));
+        assert_eq!(OfflineHwrEngine::resolve_paddle_token(&raw, 3, 4), Some(" "));
     }
 }
