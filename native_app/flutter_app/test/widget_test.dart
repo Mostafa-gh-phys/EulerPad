@@ -7,6 +7,11 @@ void main() {
   testWidgets(
       'EulerPad renders Computer Modern title, Dashboard tabs, Workspace zoom/paper settings, and HWR controls',
       (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     await tester.pumpWidget(
       const EulerPadApp(
         initialNotebooks: [],
@@ -40,6 +45,16 @@ void main() {
     await tester.tap(settingsTab);
     await tester.pumpAndSettle();
     expect(find.text('Day and Night Themes'), findsOneWidget);
+
+    final settingsScrollable = find.descendant(
+      of: find.byKey(const Key('settings_list_view')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Pen Side / Barrel Button'),
+      250,
+      scrollable: settingsScrollable,
+    );
     expect(find.text('Pen Side / Barrel Button'), findsOneWidget);
 
     // Return to Notebooks and create a new notebook to verify Workspace + Paper & Layout modal
@@ -55,10 +70,12 @@ void main() {
     expect(find.byIcon(Icons.fit_screen_outlined), findsOneWidget);
 
     // Open Paper, Canvas Mode & Layout Settings
-    await tester.tap(find.byIcon(Icons.grid_on_outlined));
+    final paperSettingsBtn = find.byIcon(Icons.grid_on_outlined);
+    await tester.ensureVisible(paperSettingsBtn);
+    await tester.tap(paperSettingsBtn);
     await tester.pumpAndSettle();
     expect(find.text('Paper, Canvas Mode & Layout Settings'), findsOneWidget);
-    expect(find.text('Canvas Mode (Board)'), findsOneWidget);
+    expect(find.text('Canvas Board'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
   });

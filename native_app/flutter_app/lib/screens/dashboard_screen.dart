@@ -458,6 +458,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _buildSettingsAndGuideTab(EulerThemePalette palette) {
     final status = widget.hwrStatus;
     return ListView(
+      key: const Key('settings_list_view'),
       padding: const EdgeInsets.all(24),
       children: [
         Text(

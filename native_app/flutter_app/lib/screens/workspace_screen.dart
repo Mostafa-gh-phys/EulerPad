@@ -701,15 +701,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                       ButtonSegment(
                         value: 'paper',
                         icon: Icon(Icons.description_outlined, size: 16),
-                        label: Text('Structured Paper'),
+                        label: Text('Paper'),
                       ),
                       ButtonSegment(
                         value: 'canvas',
                         icon: Icon(Icons.dashboard_outlined, size: 16),
-                        label: Text('Canvas Mode (Board)'),
+                        label: Text('Canvas Board'),
                       ),
                     ],
-                    selected: {cfg.pageMode},
+                    selected: {cfg.pageMode == 'canvas' ? 'canvas' : 'paper'},
                     onSelectionChanged: (s) {
                       final nextMode = s.first;
                       setInner(() {
@@ -746,67 +746,68 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
                   const Text('Paper Size & Orientation', style: TextStyle(fontWeight: FontWeight.w600)),
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          value: kPaperSizePresets.any((p) => p.id == cfg.sizeId)
-                              ? cfg.sizeId
-                              : 'custom',
-                          decoration: const InputDecoration(
-                            labelText: 'Size Preset',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                          items: kPaperSizePresets
-                              .map((p) => DropdownMenuItem(value: p.id, child: Text(p.label)))
-                              .toList(),
-                          onChanged: (id) {
-                            if (id == null) return;
-                            final preset = kPaperSizePresets.firstWhere((p) => p.id == id);
-                            setInner(() {
-                              final isLand = cfg.orientation == 'landscape';
-                              final w = id == 'custom'
-                                  ? cfg.width
-                                  : (isLand ? math.max(preset.width, preset.height) : math.min(preset.width, preset.height));
-                              final h = id == 'custom'
-                                  ? cfg.height
-                                  : (isLand ? math.min(preset.width, preset.height) : math.max(preset.width, preset.height));
-                              cfg = cfg.copyWith(
-                                sizeId: id,
-                                width: w,
-                                height: h,
-                                pageMode: id == 'board' ? 'canvas' : cfg.pageMode,
-                              );
-                              wCtrl.text = unit.fromPx(cfg.width).toStringAsFixed(1);
-                              hCtrl.text = unit.fromPx(cfg.height).toStringAsFixed(1);
-                            });
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      SegmentedButton<String>(
-                        segments: const [
-                          ButtonSegment(value: 'portrait', label: Text('Portrait')),
-                          ButtonSegment(value: 'landscape', label: Text('Landscape')),
-                        ],
-                        selected: {cfg.orientation == 'landscape' ? 'landscape' : 'portrait'},
-                        onSelectionChanged: (s) {
-                          final nextOrient = s.first;
-                          if (nextOrient == cfg.orientation) return;
-                          setInner(() {
-                            cfg = cfg.copyWith(
-                              orientation: nextOrient,
-                              width: cfg.height,
-                              height: cfg.width,
-                            );
-                            wCtrl.text = unit.fromPx(cfg.width).toStringAsFixed(1);
-                            hCtrl.text = unit.fromPx(cfg.height).toStringAsFixed(1);
-                          });
-                        },
-                      ),
+                  DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    value: kPaperSizePresets.any((p) => p.id == cfg.sizeId)
+                        ? cfg.sizeId
+                        : 'custom',
+                    decoration: const InputDecoration(
+                      labelText: 'Size Preset',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: kPaperSizePresets
+                        .map((p) => DropdownMenuItem(
+                              value: p.id,
+                              child: Text(p.label, overflow: TextOverflow.ellipsis),
+                            ))
+                        .toList(),
+                    onChanged: (id) {
+                      if (id == null) return;
+                      final preset = kPaperSizePresets.firstWhere((p) => p.id == id);
+                      setInner(() {
+                        final isLand = cfg.orientation == 'landscape';
+                        final w = id == 'custom'
+                            ? cfg.width
+                            : (isLand
+                                ? math.max(preset.width, preset.height)
+                                : math.min(preset.width, preset.height));
+                        final h = id == 'custom'
+                            ? cfg.height
+                            : (isLand
+                                ? math.min(preset.width, preset.height)
+                                : math.max(preset.width, preset.height));
+                        cfg = cfg.copyWith(
+                          sizeId: id,
+                          width: w,
+                          height: h,
+                          pageMode: id == 'board' ? 'canvas' : cfg.pageMode,
+                        );
+                        wCtrl.text = unit.fromPx(cfg.width).toStringAsFixed(1);
+                        hCtrl.text = unit.fromPx(cfg.height).toStringAsFixed(1);
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'portrait', label: Text('Portrait')),
+                      ButtonSegment(value: 'landscape', label: Text('Landscape')),
                     ],
+                    selected: {cfg.orientation == 'landscape' ? 'landscape' : 'portrait'},
+                    onSelectionChanged: (s) {
+                      final nextOrient = s.first;
+                      if (nextOrient == cfg.orientation) return;
+                      setInner(() {
+                        cfg = cfg.copyWith(
+                          orientation: nextOrient,
+                          width: cfg.height,
+                          height: cfg.width,
+                        );
+                        wCtrl.text = unit.fromPx(cfg.width).toStringAsFixed(1);
+                        hCtrl.text = unit.fromPx(cfg.height).toStringAsFixed(1);
+                      });
+                    },
                   ),
                   const SizedBox(height: 10),
                   Row(
@@ -1291,7 +1292,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         },
                       ),
                       TextButton.icon(
-                        onPressed: () => _editCanvasObject(selObj!),
+                        onPressed: () => _editCanvasObject(selObj),
                         icon: const Icon(Icons.edit_outlined, size: 16),
                         label: const Text('Edit'),
                       ),
