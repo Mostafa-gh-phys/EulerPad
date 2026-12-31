@@ -60,9 +60,55 @@ impl OfflineHwrEngine {
         }
     }
 
+    fn init_ort_env(models_dir: &Path) -> Option<Environment> {
+        #[cfg(target_os = "windows")]
+        const LIB_NAMES: &[&str] = &["onnxruntime.dll"];
+        #[cfg(target_os = "macos")]
+        const LIB_NAMES: &[&str] = &["libonnxruntime.dylib"];
+        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+        const LIB_NAMES: &[&str] = &[
+            "libonnxruntime.so",
+            "libonnxruntime.so.1",
+            "libonnxruntime.so.1.31.1",
+        ];
+
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(env_path) = std::env::var("ORT_DYLIB_PATH") {
+            if !env_path.is_empty() {
+                candidates.push(PathBuf::from(env_path));
+            }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                for name in LIB_NAMES {
+                    candidates.push(dir.join("lib").join(name));
+                    candidates.push(dir.join(name));
+                }
+                if let Some(parent) = dir.parent() {
+                    for name in LIB_NAMES {
+                        candidates.push(parent.join("Frameworks").join(name));
+                    }
+                }
+            }
+        }
+        for name in LIB_NAMES {
+            candidates.push(models_dir.join(name));
+            candidates.push(PathBuf::from(name));
+        }
+
+        for candidate in candidates {
+            if let Ok(builder) = ort::init_from(&candidate) {
+                if let Ok(env) = builder.with_name("eulerpad").build() {
+                    return Some(env);
+                }
+            }
+        }
+        None
+    }
+
     pub fn reload_models(&mut self) {
         if self.env.is_none() {
-            self.env = ort::init().with_name("eulerpad").build().ok();
+            self.env = Self::init_ort_env(&self.models_dir);
         }
         let Some(env) = self.env.as_ref() else {
             return;
