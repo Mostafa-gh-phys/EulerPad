@@ -1991,176 +1991,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
         // Floating Shape & B-Spline Path Style/Thickness Inspector
         if (_selectedStrokeIds.isEmpty &&
+            selObj != null &&
             (selObj is ShapeCanvasObject || selObj is PathCanvasObject))
-          Positioned(
-            top: 14,
-            left: 16,
-            right: 16,
-            child: Center(
-              child: Material(
-                elevation: 6,
-                borderRadius: BorderRadius.circular(12),
-                color: palette.surface,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  child: Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (selObj is ShapeCanvasObject)
-                        DropdownButton<ShapeKind>(
-                          value: selObj.shapeKind,
-                          isDense: true,
-                          underline: const SizedBox.shrink(),
-                          items: ShapeKind.values
-                              .map((k) => DropdownMenuItem(
-                                    value: k,
-                                    child: Text(k.label, style: const TextStyle(fontSize: 12)),
-                                  ))
-                              .toList(),
-                          onChanged: (k) {
-                            if (k == null) return;
-                            final updated = selObj.copyWith(shapeKind: k);
-                            _mutateCurrentPage(_currentPage.copyWith(
-                              objects: _currentPage.objects
-                                  .map((o) => o.id == selObj.id ? updated : o)
-                                  .toList(),
-                            ));
-                          },
-                        ),
-                      DropdownButton<LineStyle>(
-                        value: selObj is ShapeCanvasObject
-                            ? selObj.lineStyle
-                            : (selObj as PathCanvasObject).lineStyle,
-                        isDense: true,
-                        underline: const SizedBox.shrink(),
-                        items: LineStyle.values
-                            .map((ls) => DropdownMenuItem(
-                                  value: ls,
-                                  child: Text(ls.label, style: const TextStyle(fontSize: 12)),
-                                ))
-                            .toList(),
-                        onChanged: (ls) {
-                          if (ls == null) return;
-                          final updated = selObj is ShapeCanvasObject
-                              ? selObj.copyWith(lineStyle: ls)
-                              : (selObj as PathCanvasObject).copyWith(lineStyle: ls);
-                          _mutateCurrentPage(_currentPage.copyWith(
-                            objects: _currentPage.objects
-                                .map((o) => o.id == selObj.id ? updated : o)
-                                .toList(),
-                          ));
-                        },
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Thinner Stroke',
-                        icon: const Icon(Icons.remove, size: 16),
-                        onPressed: () {
-                          final nextW = math.max(
-                            1.0,
-                            (selObj is ShapeCanvasObject
-                                    ? selObj.strokeWidth
-                                    : (selObj as PathCanvasObject).strokeWidth) -
-                                1.0,
-                          );
-                          final updated = selObj is ShapeCanvasObject
-                              ? selObj.copyWith(strokeWidth: nextW)
-                              : (selObj as PathCanvasObject).copyWith(strokeWidth: nextW);
-                          _mutateCurrentPage(_currentPage.copyWith(
-                            objects: _currentPage.objects
-                                .map((o) => o.id == selObj.id ? updated : o)
-                                .toList(),
-                          ));
-                        },
-                      ),
-                      Text(
-                        '${(selObj is ShapeCanvasObject ? selObj.strokeWidth : (selObj as PathCanvasObject).strokeWidth).toStringAsFixed(1)} px',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Thicker Stroke',
-                        icon: const Icon(Icons.add, size: 16),
-                        onPressed: () {
-                          final nextW = math.min(
-                            16.0,
-                            (selObj is ShapeCanvasObject
-                                    ? selObj.strokeWidth
-                                    : (selObj as PathCanvasObject).strokeWidth) +
-                                1.0,
-                          );
-                          final updated = selObj is ShapeCanvasObject
-                              ? selObj.copyWith(strokeWidth: nextW)
-                              : (selObj as PathCanvasObject).copyWith(strokeWidth: nextW);
-                          _mutateCurrentPage(_currentPage.copyWith(
-                            objects: _currentPage.objects
-                                .map((o) => o.id == selObj.id ? updated : o)
-                                .toList(),
-                          ));
-                        },
-                      ),
-                      if (selObj is PathCanvasObject) ...[
-                        FilterChip(
-                          label: const Text('Closed', style: TextStyle(fontSize: 12)),
-                          selected: selObj.closed,
-                          onSelected: (v) {
-                            final updated = selObj.copyWith(closed: v);
-                            _mutateCurrentPage(_currentPage.copyWith(
-                              objects: _currentPage.objects
-                                  .map((o) => o.id == selObj.id ? updated : o)
-                                  .toList(),
-                            ));
-                          },
-                        ),
-                        FilterChip(
-                          label: const Text('Arrow', style: TextStyle(fontSize: 12)),
-                          selected: selObj.arrowEnd,
-                          onSelected: (v) {
-                            final updated = selObj.copyWith(arrowEnd: v);
-                            _mutateCurrentPage(_currentPage.copyWith(
-                              objects: _currentPage.objects
-                                  .map((o) => o.id == selObj.id ? updated : o)
-                                  .toList(),
-                            ));
-                          },
-                        ),
-                      ],
-                      FilterChip(
-                        label: const Text('Fill', style: TextStyle(fontSize: 12)),
-                        selected: (selObj is ShapeCanvasObject
-                                ? selObj.fillColor
-                                : (selObj as PathCanvasObject).fillColor) !=
-                            null,
-                        onSelected: (v) {
-                          final fillHex = v ? colorToHex(_penColor) : null;
-                          final updated = selObj is ShapeCanvasObject
-                              ? selObj.copyWith(fillColor: fillHex, clearFillColor: !v)
-                              : (selObj as PathCanvasObject)
-                                  .copyWith(fillColor: fillHex, clearFillColor: !v);
-                          _mutateCurrentPage(_currentPage.copyWith(
-                            objects: _currentPage.objects
-                                .map((o) => o.id == selObj.id ? updated : o)
-                                .toList(),
-                          ));
-                        },
-                      ),
-                      IconButton(
-                        tooltip: 'Delete Shape/Path',
-                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
-                        onPressed: _deleteSelection,
-                      ),
-                      IconButton(
-                        tooltip: 'Done',
-                        icon: const Icon(Icons.close, size: 17),
-                        onPressed: () => setState(() => _selectedObjectId = null),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
+          _buildShapePathInspector(palette, selObj),
 
         // Floating Beamer Block Inspector
         if (_selectedStrokeIds.isEmpty && selObj is BeamerBlockCanvasObject)
@@ -2652,6 +2485,141 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(children: children),
+      ),
+    );
+  }
+
+  Widget _buildShapePathInspector(EulerThemePalette palette, CanvasObject target) {
+    final shapeObj = target is ShapeCanvasObject ? target : null;
+    final pathObj = target is PathCanvasObject ? target : null;
+    final currentLineStyle = shapeObj?.lineStyle ?? pathObj?.lineStyle ?? LineStyle.solid;
+    final currentStrokeWidth = shapeObj?.strokeWidth ?? pathObj?.strokeWidth ?? 2.0;
+    final hasFill = (shapeObj != null ? shapeObj.fillColor : pathObj?.fillColor) != null;
+
+    void replaceTarget(CanvasObject updated) {
+      _mutateCurrentPage(_currentPage.copyWith(
+        objects: _currentPage.objects.map((o) => o.id == target.id ? updated : o).toList(),
+      ));
+    }
+
+    return Positioned(
+      top: 14,
+      left: 16,
+      right: 16,
+      child: Center(
+        child: Material(
+          elevation: 6,
+          borderRadius: BorderRadius.circular(12),
+          color: palette.surface,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (shapeObj != null)
+                  DropdownButton<ShapeKind>(
+                    value: shapeObj.shapeKind,
+                    isDense: true,
+                    underline: const SizedBox.shrink(),
+                    items: ShapeKind.values
+                        .map((k) => DropdownMenuItem(
+                              value: k,
+                              child: Text(k.label, style: const TextStyle(fontSize: 12)),
+                            ))
+                        .toList(),
+                    onChanged: (k) {
+                      if (k == null) return;
+                      replaceTarget(shapeObj.copyWith(shapeKind: k));
+                    },
+                  ),
+                DropdownButton<LineStyle>(
+                  value: currentLineStyle,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  items: LineStyle.values
+                      .map((ls) => DropdownMenuItem(
+                            value: ls,
+                            child: Text(ls.label, style: const TextStyle(fontSize: 12)),
+                          ))
+                      .toList(),
+                  onChanged: (ls) {
+                    if (ls == null) return;
+                    if (shapeObj != null) {
+                      replaceTarget(shapeObj.copyWith(lineStyle: ls));
+                    } else if (pathObj != null) {
+                      replaceTarget(pathObj.copyWith(lineStyle: ls));
+                    }
+                  },
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Thinner Stroke',
+                  icon: const Icon(Icons.remove, size: 16),
+                  onPressed: () {
+                    final nextW = math.max(1.0, currentStrokeWidth - 1.0);
+                    if (shapeObj != null) {
+                      replaceTarget(shapeObj.copyWith(strokeWidth: nextW));
+                    } else if (pathObj != null) {
+                      replaceTarget(pathObj.copyWith(strokeWidth: nextW));
+                    }
+                  },
+                ),
+                Text(
+                  '${currentStrokeWidth.toStringAsFixed(1)} px',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Thicker Stroke',
+                  icon: const Icon(Icons.add, size: 16),
+                  onPressed: () {
+                    final nextW = math.min(16.0, currentStrokeWidth + 1.0);
+                    if (shapeObj != null) {
+                      replaceTarget(shapeObj.copyWith(strokeWidth: nextW));
+                    } else if (pathObj != null) {
+                      replaceTarget(pathObj.copyWith(strokeWidth: nextW));
+                    }
+                  },
+                ),
+                if (pathObj != null) ...[
+                  FilterChip(
+                    label: const Text('Closed', style: TextStyle(fontSize: 12)),
+                    selected: pathObj.closed,
+                    onSelected: (v) => replaceTarget(pathObj.copyWith(closed: v)),
+                  ),
+                  FilterChip(
+                    label: const Text('Arrow', style: TextStyle(fontSize: 12)),
+                    selected: pathObj.arrowEnd,
+                    onSelected: (v) => replaceTarget(pathObj.copyWith(arrowEnd: v)),
+                  ),
+                ],
+                FilterChip(
+                  label: const Text('Fill', style: TextStyle(fontSize: 12)),
+                  selected: hasFill,
+                  onSelected: (v) {
+                    final fillHex = v ? colorToHex(_penColor) : null;
+                    if (shapeObj != null) {
+                      replaceTarget(shapeObj.copyWith(fillColor: fillHex, clearFillColor: !v));
+                    } else if (pathObj != null) {
+                      replaceTarget(pathObj.copyWith(fillColor: fillHex, clearFillColor: !v));
+                    }
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Delete Shape/Path',
+                  icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
+                  onPressed: _deleteSelection,
+                ),
+                IconButton(
+                  tooltip: 'Done',
+                  icon: const Icon(Icons.close, size: 17),
+                  onPressed: () => setState(() => _selectedObjectId = null),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
