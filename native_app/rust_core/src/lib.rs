@@ -96,6 +96,12 @@ mod tests {
             show_margins: true,
             page_mode: "paper".to_string(),
             margin_left: 68.0,
+            beamer_theme: "madrid".to_string(),
+            beamer_title: String::new(),
+            beamer_subtitle: String::new(),
+            beamer_author: String::new(),
+            beamer_running_title: String::new(),
+            show_beamer_chrome: true,
         };
         let doc = models::NotebookDocument {
             id: "nb_1".to_string(),

@@ -51,23 +51,66 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final now = DateTime.now().millisecondsSinceEpoch;
     final palette = resolvePalette(widget.activeTheme, MediaQuery.platformBrightnessOf(context));
     final isCanvas = mode == 'canvas';
-    final paper = PaperConfig(
-      templateId: isCanvas ? 'dotted' : 'grid',
-      sizeId: isCanvas ? 'board' : 'a4',
-      orientation: isCanvas ? 'landscape' : 'portrait',
-      width: isCanvas ? 2400.0 : 794.0,
-      height: isCanvas ? 1800.0 : 1123.0,
-      backgroundColor: colorToHex(palette.paperDefaultBg),
-      gridColor: colorToHex(palette.paperDefaultGrid),
-      gridSpacing: 24.0,
-      gridOpacity: 0.55,
-      showMargins: !isCanvas,
-      pageMode: isCanvas ? 'canvas' : 'paper',
-      marginLeft: 68.0,
-    );
+    final isBeamer = mode == 'beamer';
+    final idxLabel = widget.notebooks.length + 1;
+    final paper = isBeamer
+        ? PaperConfig(
+            templateId: 'blank',
+            sizeId: 'beamer16x9',
+            orientation: 'landscape',
+            width: 1280.0,
+            height: 720.0,
+            backgroundColor: '#FFFFFF',
+            gridColor: '#CBD5E1',
+            gridSpacing: 24.0,
+            gridOpacity: 0.45,
+            showMargins: false,
+            pageMode: 'beamer',
+            marginLeft: 48.0,
+            beamerTheme: 'madrid',
+            beamerTitle: 'Slide 1: Key Concepts & Equations',
+            beamerSubtitle: 'Scientific Lecture & Presentation',
+            beamerAuthor: 'Presenter',
+            beamerRunningTitle: 'EulerPad Beamer Deck $idxLabel',
+            showBeamerChrome: true,
+          )
+        : PaperConfig(
+            templateId: isCanvas ? 'dotted' : 'grid',
+            sizeId: isCanvas ? 'board' : 'a4',
+            orientation: isCanvas ? 'landscape' : 'portrait',
+            width: isCanvas ? 2400.0 : 794.0,
+            height: isCanvas ? 1800.0 : 1123.0,
+            backgroundColor: colorToHex(palette.paperDefaultBg),
+            gridColor: colorToHex(palette.paperDefaultGrid),
+            gridSpacing: 24.0,
+            gridOpacity: 0.55,
+            showMargins: !isCanvas,
+            pageMode: isCanvas ? 'canvas' : 'paper',
+            marginLeft: 68.0,
+          );
+    final initialObjects = isBeamer
+        ? <CanvasObject>[
+            BeamerBlockCanvasObject(
+              id: 'blk_$now',
+              x: 48,
+              y: 118,
+              width: 560,
+              height: 150,
+              blockKind: BeamerBlockKind.theorem,
+              title: 'Main Theorem (Euler Identity)',
+              body: 'Every smooth slide can combine handwritten derivations, vector B-splines, and Beamer theorem blocks.',
+              latex: r'e^{i\pi} + 1 = 0',
+              fontSize: 16,
+              fontFamily: 'Sans Serif',
+              accentColor: '#1D4ED8',
+            ),
+          ]
+        : const <CanvasObject>[];
     final doc = NotebookDocument(
       id: 'nb_$now',
-      title: mode == 'canvas' ? 'Scientific Board ${widget.notebooks.length + 1}' : 'Physics & Math ${widget.notebooks.length + 1}',
+      title: isBeamer
+          ? 'Beamer Deck $idxLabel'
+          : (isCanvas ? 'Scientific Board $idxLabel' : 'Physics & Math $idxLabel'),
       mode: mode,
       paperConfig: paper,
       pages: [
@@ -76,7 +119,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           index: 0,
           paperConfig: paper,
           strokes: const [],
-          objects: const [],
+          objects: initialObjects,
         ),
       ],
       createdAt: now,
@@ -262,34 +305,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 320),
-                  child: TextField(
-                    onChanged: (v) => setState(() => _search = v),
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      hintText: 'Search notebooks...',
-                      filled: true,
-                      fillColor: palette.surface,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide(color: palette.border),
-                      ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 300),
+                child: TextField(
+                  onChanged: (v) => setState(() => _search = v),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    hintText: 'Search notebooks...',
+                    filled: true,
+                    fillColor: palette.surface,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: palette.border),
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
               FilledButton.icon(
                 onPressed: () => _createDoc(mode: 'notebook'),
                 icon: const Icon(Icons.add),
                 label: const Text('New Notebook'),
               ),
-              const SizedBox(width: 10),
+              OutlinedButton.icon(
+                onPressed: () => _createDoc(mode: 'beamer'),
+                icon: const Icon(Icons.slideshow_outlined),
+                label: const Text('New Beamer Deck'),
+              ),
               OutlinedButton.icon(
                 onPressed: () => _createDoc(mode: 'canvas'),
                 icon: const Icon(Icons.dashboard_customize_outlined),
@@ -360,15 +407,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(
-                                          nb.mode == 'canvas'
-                                              ? Icons.hub_outlined
-                                              : Icons.description_outlined,
+                                          nb.mode == 'beamer'
+                                              ? Icons.slideshow_outlined
+                                              : (nb.mode == 'canvas'
+                                                  ? Icons.hub_outlined
+                                                  : Icons.description_outlined),
                                           size: 32,
                                           color: palette.accent,
                                         ),
                                         const SizedBox(height: 6),
                                         Text(
-                                          '${nb.pages.length} pg · $strokeCount strokes',
+                                          nb.mode == 'beamer'
+                                              ? '${nb.pages.length} slides · $strokeCount strokes'
+                                              : '${nb.pages.length} pg · $strokeCount strokes',
                                           style: TextStyle(fontSize: 12, color: palette.textMuted),
                                         ),
                                       ],
@@ -699,10 +750,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         const SizedBox(height: 16),
 
-        // 4. Local Offline ONNX Handwriting Recognition (<200MB)
+        // 4. Local Offline ONNX Handwriting & Math Recognition
         _SectionCard(
           palette: palette,
-          title: 'Local Offline Handwriting Recognition (<200 MB ONNX Engine)',
+          title: 'Embedded Offline ONNX Handwriting & Math LaTeX Engine',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -730,14 +781,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               const SizedBox(height: 12),
               const Text(
-                'Recommended Offline ONNX Bundles (All strictly <200 MB):',
+                'Embedded Offline ONNX Neural Models:',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 6),
               Text(
-                '• Ultra-Compact English Notes (~15 MB): en_PP-OCRv4_rec_infer.onnx + en_dict.txt (${status.paddleOcrReady ? "Installed" : "Optional"})\n'
-                '• High-Accuracy Handwritten Text (~114 MB INT8): trocr_encoder_int8.onnx + trocr_decoder_int8.onnx + trocr_tokenizer.json (${status.trocrInt8Ready ? "Installed" : "Optional"})\n'
-                '• Handwritten Math -> LaTeX (~90 MB): rapid_latex_encoder.onnx + rapid_latex_decoder.onnx + latex_tokenizer.json (${status.rapidLatexReady ? "Installed" : "Optional"})',
+                '• High-Accuracy Handwritten Text (~323 MB TrOCR-Base INT8): trocr_encoder_int8.onnx + trocr_decoder_int8.onnx (${status.trocrInt8Ready ? "Embedded & Ready" : "Not Found"})\n'
+                '• Handwritten Math Formula → LaTeX (~134 MB RapidLaTeXOCR): rapid_latex_encoder.onnx + rapid_latex_decoder.onnx (${status.rapidLatexReady ? "Embedded & Ready" : "Not Found"})\n'
+                '• Fast English CTC Backup (~8 MB PP-OCRv4): en_PP-OCRv4_rec_infer.onnx + en_dict.txt (${status.paddleOcrReady ? "Embedded & Ready" : "Not Found"})',
                 style: TextStyle(height: 1.5, color: palette.textPrimary),
               ),
             ],

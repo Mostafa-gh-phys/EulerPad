@@ -20,6 +20,26 @@ fn default_margin_left() -> f64 {
     68.0
 }
 
+fn default_beamer_theme() -> String {
+    "madrid".to_string()
+}
+
+fn default_show_beamer_chrome() -> bool {
+    true
+}
+
+fn default_line_style() -> LineStyle {
+    LineStyle::Solid
+}
+
+fn default_unit_one() -> f64 {
+    1.0
+}
+
+fn default_beamer_block_kind() -> String {
+    "theorem".to_string()
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeId {
@@ -68,11 +88,12 @@ pub enum PenToolType {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum LineStyle {
     Solid,
     Dashed,
     Dotted,
+    DashDot,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -178,6 +199,24 @@ pub struct PaperConfig {
     pub page_mode: String,
     #[serde(default = "default_margin_left")]
     pub margin_left: f64,
+    #[serde(default = "default_beamer_theme")]
+    pub beamer_theme: String,
+    #[serde(default)]
+    pub beamer_title: String,
+    #[serde(default)]
+    pub beamer_subtitle: String,
+    #[serde(default)]
+    pub beamer_author: String,
+    #[serde(default)]
+    pub beamer_running_title: String,
+    #[serde(default = "default_show_beamer_chrome")]
+    pub show_beamer_chrome: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PathNode {
+    pub x: f64,
+    pub y: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -241,6 +280,60 @@ pub enum CanvasObject {
         stroke_color: String,
         #[serde(rename = "strokeWidth")]
         stroke_width: f64,
+        #[serde(default = "default_line_style", rename = "lineStyle")]
+        line_style: LineStyle,
+        #[serde(default, rename = "fillColor")]
+        fill_color: Option<String>,
+        #[serde(default, rename = "startX")]
+        start_x: f64,
+        #[serde(default, rename = "startY")]
+        start_y: f64,
+        #[serde(default = "default_unit_one", rename = "endX")]
+        end_x: f64,
+        #[serde(default = "default_unit_one", rename = "endY")]
+        end_y: f64,
+    },
+    Path {
+        id: String,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        #[serde(default)]
+        points: Vec<PathNode>,
+        #[serde(default)]
+        closed: bool,
+        #[serde(default, rename = "arrowEnd")]
+        arrow_end: bool,
+        #[serde(default = "default_line_style", rename = "lineStyle")]
+        line_style: LineStyle,
+        #[serde(rename = "strokeColor")]
+        stroke_color: String,
+        #[serde(rename = "strokeWidth")]
+        stroke_width: f64,
+        #[serde(default, rename = "fillColor")]
+        fill_color: Option<String>,
+    },
+    BeamerBlock {
+        id: String,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        #[serde(default = "default_beamer_block_kind", rename = "blockKind")]
+        block_kind: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        latex: String,
+        #[serde(default = "default_font_size", rename = "fontSize")]
+        font_size: f64,
+        #[serde(default = "default_font_family", rename = "fontFamily")]
+        font_family: String,
+        #[serde(default, rename = "accentColor")]
+        accent_color: String,
     },
 }
 
@@ -278,3 +371,114 @@ pub struct RecognitionResponse {
     pub glyph_count: usize,
     pub line_count: usize,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beamer_bspline_and_shape_dashdot_roundtrip() {
+        let json = r##"{
+            "id": "deck_1",
+            "folderId": null,
+            "title": "Linear Algebra Slides",
+            "tags": ["beamer"],
+            "favorite": false,
+            "mode": "beamer",
+            "paperConfig": {
+                "templateId": "blank",
+                "sizeId": "beamer16x9",
+                "orientation": "landscape",
+                "width": 1280.0,
+                "height": 720.0,
+                "backgroundColor": "#FFFFFF",
+                "gridColor": "#CBD5E1",
+                "gridSpacing": 24.0,
+                "gridOpacity": 0.45,
+                "showMargins": false,
+                "pageMode": "beamer",
+                "beamerTheme": "madrid",
+                "beamerTitle": "Eigenvalues",
+                "beamerSubtitle": "Spectral Theorem",
+                "beamerAuthor": "Dr. Euler",
+                "beamerRunningTitle": "Linear Algebra",
+                "showBeamerChrome": true
+            },
+            "pages": [{
+                "id": "slide_1",
+                "index": 0,
+                "paperConfig": {
+                    "templateId": "blank",
+                    "sizeId": "beamer16x9",
+                    "orientation": "landscape",
+                    "width": 1280.0,
+                    "height": 720.0,
+                    "backgroundColor": "#FFFFFF",
+                    "gridColor": "#CBD5E1",
+                    "gridSpacing": 24.0,
+                    "gridOpacity": 0.45,
+                    "showMargins": false
+                },
+                "strokes": [],
+                "objects": [
+                    {
+                        "type": "shape",
+                        "id": "sh_1",
+                        "x": 100.0,
+                        "y": 120.0,
+                        "width": 180.0,
+                        "height": 80.0,
+                        "shapeKind": "arrow",
+                        "strokeColor": "#4338CA",
+                        "strokeWidth": 3.0,
+                        "lineStyle": "dash-dot",
+                        "startX": 0.0,
+                        "startY": 1.0,
+                        "endX": 1.0,
+                        "endY": 0.0
+                    },
+                    {
+                        "type": "path",
+                        "id": "p_1",
+                        "x": 200.0,
+                        "y": 200.0,
+                        "width": 120.0,
+                        "height": 60.0,
+                        "points": [{"x": 0.0, "y": 0.0}, {"x": 60.0, "y": 60.0}, {"x": 120.0, "y": 0.0}],
+                        "closed": false,
+                        "arrowEnd": true,
+                        "lineStyle": "dashed",
+                        "strokeColor": "#0F766E",
+                        "strokeWidth": 2.5
+                    },
+                    {
+                        "type": "beamerblock",
+                        "id": "bb_1",
+                        "x": 60.0,
+                        "y": 100.0,
+                        "width": 460.0,
+                        "height": 120.0,
+                        "blockKind": "theorem",
+                        "title": "Theorem 1",
+                        "body": "Every real symmetric matrix is diagonalizable.",
+                        "latex": "A = Q \\Lambda Q^T",
+                        "fontSize": 18.0,
+                        "fontFamily": "CMU Serif",
+                        "accentColor": "#1E3A8A"
+                    }
+                ]
+            }],
+            "createdAt": 100,
+            "updatedAt": 200
+        }"##;
+
+        let parsed: NotebookDocument = serde_json::from_str(json).expect("valid beamer doc json");
+        assert_eq!(parsed.mode, "beamer");
+        assert_eq!(parsed.paper_config.beamer_theme, "madrid");
+        assert_eq!(parsed.pages[0].objects.len(), 3);
+        let reencoded = serde_json::to_string(&parsed).expect("serialize");
+        assert!(reencoded.contains("dash-dot"));
+        assert!(reencoded.contains("beamerblock"));
+    }
+}
+

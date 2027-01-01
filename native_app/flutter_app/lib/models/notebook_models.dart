@@ -103,7 +103,8 @@ enum PenToolType {
 enum LineStyle {
   solid('solid', 'Solid'),
   dashed('dashed', 'Dashed'),
-  dotted('dotted', 'Dotted');
+  dotted('dotted', 'Dotted'),
+  dashDot('dash-dot', 'Dash-Dot');
 
   const LineStyle(this.wire, this.label);
   final String wire;
@@ -146,8 +147,97 @@ enum ActiveTool {
   latex,
   plot,
   shape,
+  bspline,
+  beamerBlock,
   ruler,
   pan,
+}
+
+class BeamerThemePreset {
+  final String id;
+  final String label;
+  final Color primary;
+  final Color secondary;
+  final Color accent;
+  final Color slideBg;
+
+  const BeamerThemePreset({
+    required this.id,
+    required this.label,
+    required this.primary,
+    required this.secondary,
+    required this.accent,
+    required this.slideBg,
+  });
+}
+
+const List<BeamerThemePreset> kBeamerThemes = [
+  BeamerThemePreset(
+    id: 'madrid',
+    label: 'Madrid Navy',
+    primary: Color(0xFF1E3A8A),
+    secondary: Color(0xFF1D4ED8),
+    accent: Color(0xFF2563EB),
+    slideBg: Color(0xFFFFFFFF),
+  ),
+  BeamerThemePreset(
+    id: 'berkeley',
+    label: 'Berkeley Gold',
+    primary: Color(0xFF0F294A),
+    secondary: Color(0xFF1E3A5F),
+    accent: Color(0xFFD97706),
+    slideBg: Color(0xFFFCFDFD),
+  ),
+  BeamerThemePreset(
+    id: 'metropolis',
+    label: 'Metropolis Slate',
+    primary: Color(0xFF23373B),
+    secondary: Color(0xFF1A2B2E),
+    accent: Color(0xFFEB811B),
+    slideBg: Color(0xFFFAFAFA),
+  ),
+  BeamerThemePreset(
+    id: 'cambridge',
+    label: 'Cambridge Crimson',
+    primary: Color(0xFF7F1D1D),
+    secondary: Color(0xFF991B1B),
+    accent: Color(0xFFB91C1C),
+    slideBg: Color(0xFFFFFDFB),
+  ),
+  BeamerThemePreset(
+    id: 'emerald',
+    label: 'Academic Emerald',
+    primary: Color(0xFF065F46),
+    secondary: Color(0xFF047857),
+    accent: Color(0xFF0D9488),
+    slideBg: Color(0xFFF8FCFA),
+  ),
+];
+
+BeamerThemePreset resolveBeamerTheme(String id) {
+  return kBeamerThemes.firstWhere(
+    (t) => t.id == id,
+    orElse: () => kBeamerThemes.first,
+  );
+}
+
+enum BeamerBlockKind {
+  theorem('theorem', 'Theorem / Block', Color(0xFF1D4ED8)),
+  alert('alert', 'Alert Highlight', Color(0xFFDC2626)),
+  example('example', 'Example Block', Color(0xFF059669)),
+  note('note', 'Key Remark', Color(0xFFD97706));
+
+  const BeamerBlockKind(this.wire, this.label, this.defaultColor);
+  final String wire;
+  final String label;
+  final Color defaultColor;
+
+  static BeamerBlockKind fromWire(String? wire) {
+    return BeamerBlockKind.values.firstWhere(
+      (e) => e.wire == wire,
+      orElse: () => BeamerBlockKind.theorem,
+    );
+  }
 }
 
 class PaperSizePreset {
@@ -166,6 +256,9 @@ const List<PaperSizePreset> kPaperSizePresets = [
   PaperSizePreset('letter', 'US Letter (8.5×11 in)', 816.0, 1056.0),
   PaperSizePreset('legal', 'US Legal (8.5×14 in)', 816.0, 1344.0),
   PaperSizePreset('b5', 'JIS B5 (182×257 mm)', 688.0, 971.0),
+  PaperSizePreset('beamer16x9', 'Beamer 16:9 Slide (1280×720)', 1280.0, 720.0),
+  PaperSizePreset('beamer16x10', 'Beamer 16:10 Slide (1280×800)', 1280.0, 800.0),
+  PaperSizePreset('beamer4x3', 'Beamer 4:3 Classic (1024×768)', 1024.0, 768.0),
   PaperSizePreset('slide16x9', '16:9 Presentation', 1280.0, 720.0),
   PaperSizePreset('board', 'Wide Canvas (2400×1800)', 2400.0, 1800.0),
   PaperSizePreset('custom', 'Custom Size', 900.0, 1200.0),
@@ -431,8 +524,14 @@ class PaperConfig {
   final double gridSpacing;
   final double gridOpacity;
   final bool showMargins;
-  final String pageMode; // 'paper' | 'canvas'
+  final String pageMode; // 'paper' | 'canvas' | 'beamer'
   final double marginLeft;
+  final String beamerTheme;
+  final String beamerTitle;
+  final String beamerSubtitle;
+  final String beamerAuthor;
+  final String beamerRunningTitle;
+  final bool showBeamerChrome;
 
   const PaperConfig({
     this.templateId = 'grid',
@@ -447,6 +546,12 @@ class PaperConfig {
     this.showMargins = true,
     this.pageMode = 'paper',
     this.marginLeft = 68.0,
+    this.beamerTheme = 'madrid',
+    this.beamerTitle = '',
+    this.beamerSubtitle = '',
+    this.beamerAuthor = '',
+    this.beamerRunningTitle = '',
+    this.showBeamerChrome = true,
   });
 
   PaperConfig copyWith({
@@ -462,6 +567,12 @@ class PaperConfig {
     bool? showMargins,
     String? pageMode,
     double? marginLeft,
+    String? beamerTheme,
+    String? beamerTitle,
+    String? beamerSubtitle,
+    String? beamerAuthor,
+    String? beamerRunningTitle,
+    bool? showBeamerChrome,
   }) {
     return PaperConfig(
       templateId: templateId ?? this.templateId,
@@ -476,6 +587,12 @@ class PaperConfig {
       showMargins: showMargins ?? this.showMargins,
       pageMode: pageMode ?? this.pageMode,
       marginLeft: marginLeft ?? this.marginLeft,
+      beamerTheme: beamerTheme ?? this.beamerTheme,
+      beamerTitle: beamerTitle ?? this.beamerTitle,
+      beamerSubtitle: beamerSubtitle ?? this.beamerSubtitle,
+      beamerAuthor: beamerAuthor ?? this.beamerAuthor,
+      beamerRunningTitle: beamerRunningTitle ?? this.beamerRunningTitle,
+      showBeamerChrome: showBeamerChrome ?? this.showBeamerChrome,
     );
   }
 
@@ -492,6 +609,12 @@ class PaperConfig {
         showMargins: j['showMargins'] as bool? ?? true,
         pageMode: j['pageMode'] as String? ?? 'paper',
         marginLeft: (j['marginLeft'] as num?)?.toDouble() ?? 68.0,
+        beamerTheme: j['beamerTheme'] as String? ?? 'madrid',
+        beamerTitle: j['beamerTitle'] as String? ?? '',
+        beamerSubtitle: j['beamerSubtitle'] as String? ?? '',
+        beamerAuthor: j['beamerAuthor'] as String? ?? '',
+        beamerRunningTitle: j['beamerRunningTitle'] as String? ?? '',
+        showBeamerChrome: j['showBeamerChrome'] as bool? ?? true,
       );
 
   Map<String, dynamic> toJson() => {
@@ -507,7 +630,27 @@ class PaperConfig {
         'showMargins': showMargins,
         'pageMode': pageMode,
         'marginLeft': marginLeft,
+        'beamerTheme': beamerTheme,
+        'beamerTitle': beamerTitle,
+        'beamerSubtitle': beamerSubtitle,
+        'beamerAuthor': beamerAuthor,
+        'beamerRunningTitle': beamerRunningTitle,
+        'showBeamerChrome': showBeamerChrome,
       };
+}
+
+class PathNode {
+  final double x;
+  final double y;
+
+  const PathNode({required this.x, required this.y});
+
+  factory PathNode.fromJson(Map<String, dynamic> j) => PathNode(
+        x: (j['x'] as num).toDouble(),
+        y: (j['y'] as num).toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {'x': x, 'y': y};
 }
 
 sealed class CanvasObject {
@@ -529,6 +672,10 @@ sealed class CanvasObject {
         return PlotCanvasObject.fromJson(j);
       case 'shape':
         return ShapeCanvasObject.fromJson(j);
+      case 'path':
+        return PathCanvasObject.fromJson(j);
+      case 'beamerblock':
+        return BeamerBlockCanvasObject.fromJson(j);
       default:
         return TextCanvasObject.fromJson(j);
     }
@@ -776,6 +923,12 @@ class ShapeCanvasObject extends CanvasObject {
   final ShapeKind shapeKind;
   final String strokeColor;
   final double strokeWidth;
+  final LineStyle lineStyle;
+  final String? fillColor;
+  final double startX;
+  final double startY;
+  final double endX;
+  final double endY;
 
   ShapeCanvasObject({
     required this.id,
@@ -786,7 +939,47 @@ class ShapeCanvasObject extends CanvasObject {
     required this.shapeKind,
     this.strokeColor = '#1E293B',
     this.strokeWidth = 2.0,
+    this.lineStyle = LineStyle.solid,
+    this.fillColor,
+    this.startX = 0.0,
+    this.startY = 0.0,
+    this.endX = 1.0,
+    this.endY = 1.0,
   });
+
+  ShapeCanvasObject copyWith({
+    double? x,
+    double? y,
+    double? width,
+    double? height,
+    ShapeKind? shapeKind,
+    String? strokeColor,
+    double? strokeWidth,
+    LineStyle? lineStyle,
+    String? fillColor,
+    bool clearFillColor = false,
+    double? startX,
+    double? startY,
+    double? endX,
+    double? endY,
+  }) {
+    return ShapeCanvasObject(
+      id: id,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      shapeKind: shapeKind ?? this.shapeKind,
+      strokeColor: strokeColor ?? this.strokeColor,
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+      lineStyle: lineStyle ?? this.lineStyle,
+      fillColor: clearFillColor ? null : (fillColor ?? this.fillColor),
+      startX: startX ?? this.startX,
+      startY: startY ?? this.startY,
+      endX: endX ?? this.endX,
+      endY: endY ?? this.endY,
+    );
+  }
 
   factory ShapeCanvasObject.fromJson(Map<String, dynamic> j) => ShapeCanvasObject(
         id: j['id'] as String,
@@ -797,6 +990,12 @@ class ShapeCanvasObject extends CanvasObject {
         shapeKind: ShapeKind.fromWire(j['shapeKind'] as String?),
         strokeColor: j['strokeColor'] as String? ?? '#1E293B',
         strokeWidth: (j['strokeWidth'] as num?)?.toDouble() ?? 2.0,
+        lineStyle: LineStyle.fromWire(j['lineStyle'] as String?),
+        fillColor: j['fillColor'] as String?,
+        startX: (j['startX'] as num?)?.toDouble() ?? 0.0,
+        startY: (j['startY'] as num?)?.toDouble() ?? 0.0,
+        endX: (j['endX'] as num?)?.toDouble() ?? 1.0,
+        endY: (j['endY'] as num?)?.toDouble() ?? 1.0,
       );
 
   @override
@@ -810,6 +1009,253 @@ class ShapeCanvasObject extends CanvasObject {
         'shapeKind': shapeKind.wire,
         'strokeColor': strokeColor,
         'strokeWidth': strokeWidth,
+        'lineStyle': lineStyle.wire,
+        'fillColor': fillColor,
+        'startX': startX,
+        'startY': startY,
+        'endX': endX,
+        'endY': endY,
+      };
+}
+
+class PathCanvasObject extends CanvasObject {
+  @override
+  final String id;
+  @override
+  final double x;
+  @override
+  final double y;
+  @override
+  final double width;
+  @override
+  final double height;
+  final List<PathNode> points;
+  final bool closed;
+  final bool arrowEnd;
+  final LineStyle lineStyle;
+  final String strokeColor;
+  final double strokeWidth;
+  final String? fillColor;
+
+  PathCanvasObject({
+    required this.id,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.points,
+    this.closed = false,
+    this.arrowEnd = false,
+    this.lineStyle = LineStyle.solid,
+    this.strokeColor = '#1E293B',
+    this.strokeWidth = 2.4,
+    this.fillColor,
+  });
+
+  static PathCanvasObject fromAbsoluteNodes({
+    required String id,
+    required List<Offset> absNodes,
+    bool closed = false,
+    bool arrowEnd = false,
+    LineStyle lineStyle = LineStyle.solid,
+    String strokeColor = '#1E293B',
+    double strokeWidth = 2.4,
+    String? fillColor,
+  }) {
+    const pad = 16.0;
+    var minX = double.infinity;
+    var minY = double.infinity;
+    var maxX = double.negativeInfinity;
+    var maxY = double.negativeInfinity;
+    for (final p in absNodes) {
+      minX = math.min(minX, p.dx);
+      minY = math.min(minY, p.dy);
+      maxX = math.max(maxX, p.dx);
+      maxY = math.max(maxY, p.dy);
+    }
+    final ox = minX - pad;
+    final oy = minY - pad;
+    final w = math.max(36.0, (maxX - minX) + pad * 2);
+    final h = math.max(36.0, (maxY - minY) + pad * 2);
+    return PathCanvasObject(
+      id: id,
+      x: ox,
+      y: oy,
+      width: w,
+      height: h,
+      points: absNodes.map((p) => PathNode(x: p.dx - ox, y: p.dy - oy)).toList(),
+      closed: closed,
+      arrowEnd: arrowEnd,
+      lineStyle: lineStyle,
+      strokeColor: strokeColor,
+      strokeWidth: strokeWidth,
+      fillColor: fillColor,
+    );
+  }
+
+  PathCanvasObject copyWith({
+    double? x,
+    double? y,
+    double? width,
+    double? height,
+    List<PathNode>? points,
+    bool? closed,
+    bool? arrowEnd,
+    LineStyle? lineStyle,
+    String? strokeColor,
+    double? strokeWidth,
+    String? fillColor,
+    bool clearFillColor = false,
+  }) {
+    return PathCanvasObject(
+      id: id,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      points: points ?? this.points,
+      closed: closed ?? this.closed,
+      arrowEnd: arrowEnd ?? this.arrowEnd,
+      lineStyle: lineStyle ?? this.lineStyle,
+      strokeColor: strokeColor ?? this.strokeColor,
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+      fillColor: clearFillColor ? null : (fillColor ?? this.fillColor),
+    );
+  }
+
+  factory PathCanvasObject.fromJson(Map<String, dynamic> j) => PathCanvasObject(
+        id: j['id'] as String,
+        x: (j['x'] as num).toDouble(),
+        y: (j['y'] as num).toDouble(),
+        width: (j['width'] as num).toDouble(),
+        height: (j['height'] as num).toDouble(),
+        points: (j['points'] as List<dynamic>? ?? [])
+            .map((e) => PathNode.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        closed: j['closed'] as bool? ?? false,
+        arrowEnd: j['arrowEnd'] as bool? ?? false,
+        lineStyle: LineStyle.fromWire(j['lineStyle'] as String?),
+        strokeColor: j['strokeColor'] as String? ?? '#1E293B',
+        strokeWidth: (j['strokeWidth'] as num?)?.toDouble() ?? 2.4,
+        fillColor: j['fillColor'] as String?,
+      );
+
+  @override
+  Map<String, dynamic> toJson() => {
+        'type': 'path',
+        'id': id,
+        'x': x,
+        'y': y,
+        'width': width,
+        'height': height,
+        'points': points.map((e) => e.toJson()).toList(),
+        'closed': closed,
+        'arrowEnd': arrowEnd,
+        'lineStyle': lineStyle.wire,
+        'strokeColor': strokeColor,
+        'strokeWidth': strokeWidth,
+        'fillColor': fillColor,
+      };
+}
+
+class BeamerBlockCanvasObject extends CanvasObject {
+  @override
+  final String id;
+  @override
+  final double x;
+  @override
+  final double y;
+  @override
+  final double width;
+  @override
+  final double height;
+  final BeamerBlockKind blockKind;
+  final String title;
+  final String body;
+  final String latex;
+  final double fontSize;
+  final String fontFamily;
+  final String accentColor;
+
+  BeamerBlockCanvasObject({
+    required this.id,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    this.blockKind = BeamerBlockKind.theorem,
+    required this.title,
+    required this.body,
+    this.latex = '',
+    this.fontSize = 16.0,
+    this.fontFamily = 'Sans Serif',
+    this.accentColor = '#1D4ED8',
+  });
+
+  BeamerBlockCanvasObject copyWith({
+    double? x,
+    double? y,
+    double? width,
+    double? height,
+    BeamerBlockKind? blockKind,
+    String? title,
+    String? body,
+    String? latex,
+    double? fontSize,
+    String? fontFamily,
+    String? accentColor,
+  }) {
+    return BeamerBlockCanvasObject(
+      id: id,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      blockKind: blockKind ?? this.blockKind,
+      title: title ?? this.title,
+      body: body ?? this.body,
+      latex: latex ?? this.latex,
+      fontSize: fontSize ?? this.fontSize,
+      fontFamily: fontFamily ?? this.fontFamily,
+      accentColor: accentColor ?? this.accentColor,
+    );
+  }
+
+  factory BeamerBlockCanvasObject.fromJson(Map<String, dynamic> j) {
+    final kind = BeamerBlockKind.fromWire(j['blockKind'] as String?);
+    return BeamerBlockCanvasObject(
+      id: j['id'] as String,
+      x: (j['x'] as num).toDouble(),
+      y: (j['y'] as num).toDouble(),
+      width: (j['width'] as num).toDouble(),
+      height: (j['height'] as num).toDouble(),
+      blockKind: kind,
+      title: j['title'] as String? ?? 'Theorem',
+      body: j['body'] as String? ?? '',
+      latex: j['latex'] as String? ?? '',
+      fontSize: (j['fontSize'] as num?)?.toDouble() ?? 16.0,
+      fontFamily: j['fontFamily'] as String? ?? 'Sans Serif',
+      accentColor: (j['accentColor'] as String?)?.isNotEmpty == true
+          ? j['accentColor'] as String
+          : colorToHex(kind.defaultColor),
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+        'type': 'beamerblock',
+        'id': id,
+        'x': x,
+        'y': y,
+        'width': width,
+        'height': height,
+        'blockKind': blockKind.wire,
+        'title': title,
+        'body': body,
+        'latex': latex,
+        'fontSize': fontSize,
+        'fontFamily': fontFamily,
+        'accentColor': accentColor,
       };
 }
 

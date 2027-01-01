@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -42,7 +43,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   Color _penColor = const Color(0xFF0F172A);
   double _penWidth = 2.6;
   LineStyle _lineStyle = LineStyle.solid;
-  ShapeKind _activeShape = ShapeKind.axes;
+  ShapeKind _activeShape = ShapeKind.rectangle;
   double _zoom = 1.0;
   int _fitTriggerId = 0;
   CanvasFitRequest _fitRequest = CanvasFitRequest.none;
@@ -52,6 +53,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
   String? _selectedObjectId;
   Set<String> _selectedStrokeIds = {};
+  List<Offset> _activePathNodes = [];
   final List<NotebookPage> _undoStack = [];
   final List<NotebookPage> _redoStack = [];
 
@@ -115,10 +117,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
   void _addPage() {
     final now = DateTime.now().millisecondsSinceEpoch;
+    final basePaper = _currentPage.paperConfig;
+    final nextNum = _doc.pages.length + 1;
+    final newPaper = basePaper.pageMode == 'beamer'
+        ? basePaper.copyWith(beamerTitle: 'Slide $nextNum')
+        : basePaper;
     final newPage = NotebookPage(
       id: 'pg_$now',
       index: _doc.pages.length,
-      paperConfig: _currentPage.paperConfig,
+      paperConfig: newPaper,
       strokes: const [],
       objects: const [],
     );
@@ -130,8 +137,48 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       _pageIdx = _doc.pages.length - 1;
       _selectedStrokeIds = {};
       _selectedObjectId = null;
+      _activePathNodes = [];
     });
     widget.onSaveNotebook(_doc);
+  }
+
+  void _addPathNode(Offset pos) {
+    setState(() {
+      _activePathNodes = [..._activePathNodes, pos];
+    });
+  }
+
+  void _undoPathNode() {
+    if (_activePathNodes.isEmpty) return;
+    setState(() {
+      _activePathNodes = _activePathNodes.sublist(0, _activePathNodes.length - 1);
+    });
+  }
+
+  void _finishBSplinePath({required bool closed}) {
+    if (_activePathNodes.length < 2) {
+      setState(() => _activePathNodes = []);
+      return;
+    }
+    final newId = 'path_${DateTime.now().microsecondsSinceEpoch}';
+    final obj = PathCanvasObject.fromAbsoluteNodes(
+      id: newId,
+      absNodes: List<Offset>.of(_activePathNodes),
+      closed: closed,
+      arrowEnd: false,
+      lineStyle: _lineStyle,
+      strokeColor: colorToHex(_penColor),
+      strokeWidth: _penWidth,
+      fillColor: closed ? colorToHex(_penColor) : null,
+    );
+    _mutateCurrentPage(
+      _currentPage.copyWith(objects: [..._currentPage.objects, obj]),
+    );
+    setState(() {
+      _activePathNodes = [];
+      _selectedObjectId = newId;
+      _selectedStrokeIds = {};
+    });
   }
 
   void _triggerFit(CanvasFitRequest req) {
@@ -298,11 +345,19 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           ),
         ),
         const PopupMenuItem(
+          value: 'insert_beamer_block',
+          child: ListTile(
+            dense: true,
+            leading: Icon(Icons.view_agenda_outlined),
+            title: Text('Insert Beamer Highlight Block'),
+          ),
+        ),
+        const PopupMenuItem(
           value: 'paper_settings',
           child: ListTile(
             dense: true,
             leading: Icon(Icons.grid_on_outlined),
-            title: Text('Paper & Layout Settings'),
+            title: Text('Paper, Beamer & Layout Settings'),
           ),
         ),
         if (_selectedStrokeIds.isNotEmpty || _selectedObjectId != null)
@@ -342,6 +397,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         await _openObjectInsertDialog(canvasPos, forcedTool: ActiveTool.latex);
       case 'insert_plot':
         await _openObjectInsertDialog(canvasPos, forcedTool: ActiveTool.plot);
+      case 'insert_beamer_block':
+        await _openObjectInsertDialog(canvasPos, forcedTool: ActiveTool.beamerBlock);
       case 'paper_settings':
         await _openPaperSettingsModal();
       case 'delete_sel':
@@ -487,6 +544,161 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             objects: _currentPage.objects.map((o) => o.id == obj.id ? updated : o).toList(),
           ),
         );
+      }
+    } else if (obj is BeamerBlockCanvasObject) {
+      await _openBeamerBlockDialog(Offset(obj.x, obj.y), existing: obj);
+    }
+  }
+
+  Future<void> _openBeamerBlockDialog(
+    Offset pos, {
+    BeamerBlockCanvasObject? existing,
+  }) async {
+    var kind = existing?.blockKind ?? BeamerBlockKind.theorem;
+    final titleCtrl = TextEditingController(
+      text: existing?.title ?? 'Theorem / Key Point',
+    );
+    final bodyCtrl = TextEditingController(
+      text: existing?.body ?? 'Concise scientific statement or bullet summary.',
+    );
+    final latexCtrl = TextEditingController(text: existing?.latex ?? '');
+    var font = existing?.fontFamily ?? _activeFontFamily;
+    var size = existing?.fontSize ?? 16.0;
+    var accentHex = existing?.accentColor ?? colorToHex(kind.defaultColor);
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setInner) => AlertDialog(
+          title: Text(existing == null ? 'Insert Beamer Highlight Block' : 'Edit Beamer Block'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Block Environment', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: BeamerBlockKind.values.map((k) {
+                      return ChoiceChip(
+                        selected: kind == k,
+                        avatar: CircleAvatar(backgroundColor: k.defaultColor, radius: 7),
+                        label: Text(k.label),
+                        onSelected: (_) => setInner(() {
+                          kind = k;
+                          accentHex = colorToHex(k.defaultColor);
+                        }),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Block Header Title',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: bodyCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Body Content',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: latexCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Optional Display Equation (LaTeX)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: kCanvasFontFamilies.contains(font) ? font : 'Sans Serif',
+                          decoration: const InputDecoration(labelText: 'Font Type'),
+                          items: kCanvasFontFamilies
+                              .map((f) => DropdownMenuItem(value: f, child: Text(f)))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setInner(() => font = v);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text('${size.round()} pt'),
+                    ],
+                  ),
+                  Slider(
+                    value: size.clamp(10.0, 42.0),
+                    min: 10,
+                    max: 42,
+                    onChanged: (v) => setInner(() => size = v),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save Block')),
+          ],
+        ),
+      ),
+    );
+
+    if (ok == true) {
+      if (existing != null) {
+        final updated = existing.copyWith(
+          blockKind: kind,
+          title: titleCtrl.text.trim(),
+          body: bodyCtrl.text.trim(),
+          latex: latexCtrl.text.trim(),
+          fontFamily: font,
+          fontSize: size,
+          accentColor: accentHex,
+        );
+        _mutateCurrentPage(
+          _currentPage.copyWith(
+            objects: _currentPage.objects.map((o) => o.id == existing.id ? updated : o).toList(),
+          ),
+        );
+      } else {
+        final newId = 'blk_${DateTime.now().microsecondsSinceEpoch}';
+        _mutateCurrentPage(
+          _currentPage.copyWith(
+            objects: [
+              ..._currentPage.objects,
+              BeamerBlockCanvasObject(
+                id: newId,
+                x: pos.dx,
+                y: pos.dy,
+                width: 480,
+                height: 130,
+                blockKind: kind,
+                title: titleCtrl.text.trim(),
+                body: bodyCtrl.text.trim(),
+                latex: latexCtrl.text.trim(),
+                fontFamily: font,
+                fontSize: size,
+                accentColor: accentHex,
+              ),
+            ],
+          ),
+        );
+        setState(() => _selectedObjectId = newId);
       }
     }
   }
@@ -665,6 +877,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           ),
         );
       }
+    } else if (tool == ActiveTool.beamerBlock) {
+      await _openBeamerBlockDialog(pos);
     }
   }
 
@@ -673,6 +887,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     final unit = widget.stylus.unit;
     final wCtrl = TextEditingController(text: unit.fromPx(cfg.width).toStringAsFixed(1));
     final hCtrl = TextEditingController(text: unit.fromPx(cfg.height).toStringAsFixed(1));
+    final frameTitleCtrl = TextEditingController(text: cfg.beamerTitle);
+    final frameSubCtrl = TextEditingController(text: cfg.beamerSubtitle);
+    final authorCtrl = TextEditingController(text: cfg.beamerAuthor);
+    final runTitleCtrl = TextEditingController(text: cfg.beamerRunningTitle);
 
     const paperSwatches = <(String, String, String)>[
       ('Pure White', '#FFFFFF', '#CBD5E1'),
@@ -688,7 +906,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         builder: (ctx, setInner) => AlertDialog(
           title: const Text('Paper, Canvas Mode & Layout Settings'),
           content: SizedBox(
-            width: 500,
+            width: 540,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -708,12 +926,34 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         icon: Icon(Icons.dashboard_outlined, size: 16),
                         label: Text('Canvas Board'),
                       ),
+                      ButtonSegment(
+                        value: 'beamer',
+                        icon: Icon(Icons.slideshow_outlined, size: 16),
+                        label: Text('Beamer Slide'),
+                      ),
                     ],
-                    selected: {cfg.pageMode == 'canvas' ? 'canvas' : 'paper'},
+                    selected: {
+                      cfg.pageMode == 'beamer'
+                          ? 'beamer'
+                          : (cfg.pageMode == 'canvas' ? 'canvas' : 'paper')
+                    },
                     onSelectionChanged: (s) {
                       final nextMode = s.first;
                       setInner(() {
-                        if (nextMode == 'canvas' && cfg.width < 1400) {
+                        if (nextMode == 'beamer') {
+                          cfg = cfg.copyWith(
+                            pageMode: 'beamer',
+                            sizeId: cfg.sizeId.startsWith('beamer') ? cfg.sizeId : 'beamer16x9',
+                            orientation: 'landscape',
+                            width: cfg.sizeId == 'beamer4x3' ? 1024.0 : 1280.0,
+                            height: cfg.sizeId == 'beamer16x10'
+                                ? 800.0
+                                : (cfg.sizeId == 'beamer4x3' ? 768.0 : 720.0),
+                            templateId: 'blank',
+                            showMargins: false,
+                            showBeamerChrome: true,
+                          );
+                        } else if (nextMode == 'canvas' && cfg.width < 1400) {
                           cfg = cfg.copyWith(
                             pageMode: 'canvas',
                             sizeId: 'board',
@@ -722,7 +962,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                             templateId: 'dotted',
                             showMargins: false,
                           );
-                        } else if (nextMode == 'paper' && cfg.sizeId == 'board') {
+                        } else if (nextMode == 'paper' &&
+                            (cfg.sizeId == 'board' || cfg.sizeId.startsWith('beamer'))) {
                           cfg = cfg.copyWith(
                             pageMode: 'paper',
                             sizeId: 'a4',
@@ -743,6 +984,86 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     },
                   ),
                   const SizedBox(height: 16),
+
+                  if (cfg.pageMode == 'beamer') ...[
+                    const Text('Beamer Theme & Frame Header / Footer',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: kBeamerThemes.map((bt) {
+                        return ChoiceChip(
+                          selected: cfg.beamerTheme == bt.id,
+                          avatar: CircleAvatar(backgroundColor: bt.primary, radius: 7),
+                          label: Text(bt.label),
+                          onSelected: (_) => setInner(() => cfg = cfg.copyWith(beamerTheme: bt.id)),
+                        );
+                      }).toList(),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Show Beamer Header Banner & Footer Infoline'),
+                      value: cfg.showBeamerChrome,
+                      onChanged: (v) => setInner(() => cfg = cfg.copyWith(showBeamerChrome: v)),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: frameTitleCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Frame Title',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            onChanged: (v) => cfg = cfg.copyWith(beamerTitle: v),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: frameSubCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Frame Subtitle',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            onChanged: (v) => cfg = cfg.copyWith(beamerSubtitle: v),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: authorCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Presenter / Author',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            onChanged: (v) => cfg = cfg.copyWith(beamerAuthor: v),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: runTitleCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Running Deck Title',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            onChanged: (v) => cfg = cfg.copyWith(beamerRunningTitle: v),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                  ],
 
                   const Text('Paper Size & Orientation', style: TextStyle(fontWeight: FontWeight.w600)),
                   const SizedBox(height: 8),
@@ -766,7 +1087,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                       if (id == null) return;
                       final preset = kPaperSizePresets.firstWhere((p) => p.id == id);
                       setInner(() {
-                        final isLand = cfg.orientation == 'landscape';
+                        final nextMode = id.startsWith('beamer')
+                            ? 'beamer'
+                            : (id == 'board' ? 'canvas' : cfg.pageMode);
+                        final isLand =
+                            nextMode == 'beamer' ? true : (cfg.orientation == 'landscape');
                         final w = id == 'custom'
                             ? cfg.width
                             : (isLand
@@ -781,7 +1106,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                           sizeId: id,
                           width: w,
                           height: h,
-                          pageMode: id == 'board' ? 'canvas' : cfg.pageMode,
+                          orientation: isLand ? 'landscape' : 'portrait',
+                          pageMode: nextMode,
                         );
                         wCtrl.text = unit.fromPx(cfg.width).toStringAsFixed(1);
                         hCtrl.text = unit.fromPx(cfg.height).toStringAsFixed(1);
@@ -909,7 +1235,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     max: 1.0,
                     onChanged: (v) => setInner(() => cfg = cfg.copyWith(gridOpacity: v)),
                   ),
-                  if (cfg.pageMode != 'canvas') ...[
+                  if (cfg.pageMode == 'paper') ...[
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Show Vertical Margin Guide'),
@@ -936,7 +1262,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               onPressed: () {
                 setState(() {
                   _doc = _doc.copyWith(
-                    mode: cfg.pageMode == 'canvas' ? 'canvas' : 'notebook',
+                    mode: cfg.pageMode == 'canvas'
+                        ? 'canvas'
+                        : (cfg.pageMode == 'beamer' ? 'beamer' : 'notebook'),
                     paperConfig: cfg,
                     pages: _doc.pages.map((p) => p.copyWith(paperConfig: cfg)).toList(),
                     updatedAt: DateTime.now().millisecondsSinceEpoch,
@@ -962,23 +1290,145 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     );
   }
 
+  Future<void> _openPresenterMode() async {
+    var slideIndex = _pageIdx;
+    final focusNode = FocusNode();
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSlide) {
+          final currentSlide = _doc.pages[slideIndex];
+          return Dialog.fullscreen(
+            backgroundColor: const Color(0xFF090D16),
+            child: KeyboardListener(
+              focusNode: focusNode,
+              autofocus: true,
+              onKeyEvent: (ev) {
+                if (ev is! KeyDownEvent) return;
+                if (ev.logicalKey == LogicalKeyboardKey.arrowRight ||
+                    ev.logicalKey == LogicalKeyboardKey.space ||
+                    ev.logicalKey == LogicalKeyboardKey.pageDown) {
+                  if (slideIndex < _doc.pages.length - 1) {
+                    setSlide(() => slideIndex++);
+                  }
+                } else if (ev.logicalKey == LogicalKeyboardKey.arrowLeft ||
+                    ev.logicalKey == LogicalKeyboardKey.pageUp) {
+                  if (slideIndex > 0) {
+                    setSlide(() => slideIndex--);
+                  }
+                } else if (ev.logicalKey == LogicalKeyboardKey.escape) {
+                  Navigator.pop(ctx);
+                }
+              },
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: InkCanvasViewport(
+                      page: currentSlide,
+                      pageIndex: slideIndex,
+                      totalPages: _doc.pages.length,
+                      readOnly: true,
+                      activeTool: ActiveTool.pan,
+                      penTool: _penTool,
+                      penColor: _penColor,
+                      penWidth: _penWidth,
+                      lineStyle: _lineStyle,
+                      activeShape: _activeShape,
+                      stylus: widget.stylus,
+                      zoom: 1.0,
+                      selectedObjectId: null,
+                      selectedStrokeIds: const {},
+                      onCommitStroke: (_) {},
+                      onEraseStrokes: (_) {},
+                      onSelectStrokes: (_) {},
+                      onAddObject: (_) {},
+                      onUpdateObject: (_) {},
+                      onSelectObject: (_) {},
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 20,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Material(
+                        color: const Color(0xFF111827).withValues(alpha: 0.90),
+                        borderRadius: BorderRadius.circular(24),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                color: Colors.white,
+                                icon: const Icon(Icons.chevron_left),
+                                onPressed:
+                                    slideIndex > 0 ? () => setSlide(() => slideIndex--) : null,
+                              ),
+                              Text(
+                                'Slide ${slideIndex + 1} / ${_doc.pages.length}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              IconButton(
+                                color: Colors.white,
+                                icon: const Icon(Icons.chevron_right),
+                                onPressed: slideIndex < _doc.pages.length - 1
+                                    ? () => setSlide(() => slideIndex++)
+                                    : null,
+                              ),
+                              const SizedBox(width: 8),
+                              TextButton.icon(
+                                onPressed: () => Navigator.pop(ctx),
+                                icon: const Icon(Icons.close, color: Colors.white70, size: 16),
+                                label: const Text('Exit (Esc)',
+                                    style: TextStyle(color: Colors.white70)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    focusNode.dispose();
+  }
+
   Future<void> _openExportModal() async {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Export Notebook'),
+        title: const Text('Export Notebook & Slides'),
         content: SizedBox(
-          width: 360,
+          width: 380,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
                 leading: const Icon(Icons.picture_as_pdf_outlined),
                 title: const Text('Export Vector PDF'),
-                subtitle: const Text('Prints/saves sharp vector strokes and equations'),
+                subtitle: const Text('Sharp vector strokes, Beamer chrome, shapes, B-splines & equations'),
                 onTap: () async {
                   Navigator.pop(ctx);
                   await _exportVectorPdf();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.slideshow_outlined),
+                title: const Text('Export LaTeX Beamer Deck (.tex)'),
+                subtitle: const Text('Compilable \\documentclass{beamer} source with frames & blocks'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await _exportBeamerTex();
                 },
               ),
               ListTile(
@@ -1007,21 +1457,129 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     );
   }
 
+  Future<void> _exportBeamerTex() async {
+    final baseCfg = _doc.pages.isNotEmpty ? _doc.pages.first.paperConfig : _doc.paperConfig;
+    final themeName = switch (baseCfg.beamerTheme) {
+      'berkeley' => 'Berkeley',
+      'metropolis' => 'metropolis',
+      'cambridge' => 'CambridgeUS',
+      'emerald' => 'Boadilla',
+      _ => 'Madrid',
+    };
+    final buf = StringBuffer()
+      ..writeln(r'\documentclass{beamer}')
+      ..writeln('\\usetheme{$themeName}')
+      ..writeln(r'\usepackage{amsmath,amssymb,tikz}')
+      ..writeln('\\title{${_doc.title}}')
+      ..writeln('\\author{${baseCfg.beamerAuthor.isEmpty ? "EulerPad Author" : baseCfg.beamerAuthor}}')
+      ..writeln('\\begin{document}')
+      ..writeln();
+
+    for (var i = 0; i < _doc.pages.length; i++) {
+      final pg = _doc.pages[i];
+      final frameTitle = pg.paperConfig.beamerTitle.isNotEmpty
+          ? pg.paperConfig.beamerTitle
+          : 'Slide ${i + 1}';
+      final frameSub = pg.paperConfig.beamerSubtitle;
+      buf.writeln('\\begin{frame}{$frameTitle}{$frameSub}');
+      for (final o in pg.objects) {
+        switch (o) {
+          case BeamerBlockCanvasObject b:
+            final env = switch (b.blockKind) {
+              BeamerBlockKind.alert => 'alertblock',
+              BeamerBlockKind.example => 'exampleblock',
+              _ => 'block',
+            };
+            buf.writeln('\\begin{$env}{${b.title}}');
+            if (b.body.trim().isNotEmpty) buf.writeln(b.body.trim());
+            if (b.latex.trim().isNotEmpty) buf.writeln('\\[ ${b.latex.trim()} \\]');
+            buf.writeln('\\end{$env}');
+          case LatexCanvasObject l:
+            buf.writeln('\\[ ${l.latex} \\]');
+          case TextCanvasObject t:
+            buf.writeln('${t.text}\n');
+          case PlotCanvasObject p:
+            buf.writeln('% Plot: ${p.title} -> ${p.expression}');
+          case ShapeCanvasObject s:
+            buf.writeln('% Shape: ${s.shapeKind.label} (${s.lineStyle.wire})');
+          case PathCanvasObject p:
+            buf.writeln('% B-Spline Path with ${p.points.length} nodes (${p.lineStyle.wire})');
+        }
+      }
+      buf.writeln('\\end{frame}\n');
+    }
+    buf.writeln(r'\end{document}');
+
+    final path = await FilePicker.platform.saveFile(
+      dialogTitle: 'Export LaTeX Beamer Source',
+      fileName: '${_doc.title.replaceAll(' ', '_')}.tex',
+      type: FileType.custom,
+      allowedExtensions: const ['tex'],
+    );
+    if (path != null) {
+      await File(path).writeAsString(buf.toString());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Exported Beamer .tex to $path')),
+        );
+      }
+    }
+  }
+
+  PdfColor _toPdfColor(String hex) {
+    final c = hexToColor(hex);
+    return PdfColor(c.r, c.g, c.b);
+  }
+
   Future<void> _exportVectorPdf() async {
     final pdf = pw.Document();
-    for (final page in _doc.pages) {
+    for (var idx = 0; idx < _doc.pages.length; idx++) {
+      final page = _doc.pages[idx];
+      final cfg = page.paperConfig;
+      final isBeamer = cfg.pageMode == 'beamer';
+      final bTheme = resolveBeamerTheme(cfg.beamerTheme);
       pdf.addPage(
         pw.Page(
-          pageFormat: PdfPageFormat(page.paperConfig.width, page.paperConfig.height),
+          pageFormat: PdfPageFormat(cfg.width, cfg.height),
           build: (pw.Context ctx) {
             return pw.Stack(
               children: [
+                if (isBeamer && cfg.showBeamerChrome) ...[
+                  pw.Positioned(
+                    left: 0,
+                    top: 0,
+                    child: pw.Container(
+                      width: cfg.width,
+                      height: 76,
+                      color: PdfColor(bTheme.primary.r, bTheme.primary.g, bTheme.primary.b),
+                      padding: const pw.EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text(
+                            cfg.beamerTitle.isNotEmpty ? cfg.beamerTitle : 'Slide ${idx + 1}',
+                            style: pw.TextStyle(
+                              color: PdfColors.white,
+                              fontSize: 20,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                          if (cfg.beamerSubtitle.isNotEmpty)
+                            pw.Text(
+                              cfg.beamerSubtitle,
+                              style: const pw.TextStyle(color: PdfColors.white, fontSize: 12),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 pw.CustomPaint(
-                  size: PdfPoint(page.paperConfig.width, page.paperConfig.height),
+                  size: PdfPoint(cfg.width, cfg.height),
                   painter: (canvas, size) {
                     for (final s in page.strokes) {
                       if (s.points.length < 2) continue;
-                      canvas.setStrokeColor(PdfColor.fromHex(s.color));
+                      canvas.setStrokeColor(_toPdfColor(s.color));
                       canvas.setLineWidth(s.baseWidth);
                       canvas.moveTo(s.points.first.x, size.y - s.points.first.y);
                       for (var i = 1; i < s.points.length; i++) {
@@ -1029,14 +1587,68 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                       }
                       canvas.strokePath();
                     }
+                    for (final o in page.objects) {
+                      if (o is PathCanvasObject && o.points.length >= 2) {
+                        canvas.setStrokeColor(_toPdfColor(o.strokeColor));
+                        canvas.setLineWidth(o.strokeWidth);
+                        canvas.moveTo(o.x + o.points.first.x, size.y - (o.y + o.points.first.y));
+                        for (var i = 1; i < o.points.length; i++) {
+                          canvas.lineTo(o.x + o.points[i].x, size.y - (o.y + o.points[i].y));
+                        }
+                        if (o.closed) canvas.closePath();
+                        canvas.strokePath();
+                      } else if (o is ShapeCanvasObject) {
+                        canvas.setStrokeColor(_toPdfColor(o.strokeColor));
+                        canvas.setLineWidth(o.strokeWidth);
+                        if (o.shapeKind == ShapeKind.line || o.shapeKind == ShapeKind.arrow) {
+                          canvas.moveTo(o.x + o.startX * o.width, size.y - (o.y + o.startY * o.height));
+                          canvas.lineTo(o.x + o.endX * o.width, size.y - (o.y + o.endY * o.height));
+                          canvas.strokePath();
+                        } else {
+                          canvas.drawRect(o.x, size.y - (o.y + o.height), o.width, o.height);
+                          canvas.strokePath();
+                        }
+                      }
+                    }
                   },
                 ),
                 ...page.objects.map((o) {
+                  if (o is PathCanvasObject || o is ShapeCanvasObject) {
+                    return pw.Positioned(left: 0, top: 0, child: pw.SizedBox.shrink());
+                  }
+                  if (o is BeamerBlockCanvasObject) {
+                    return pw.Positioned(
+                      left: o.x,
+                      top: o.y,
+                      child: pw.Container(
+                        width: o.width,
+                        padding: const pw.EdgeInsets.all(10),
+                        decoration: pw.BoxDecoration(
+                          border: pw.Border.all(color: _toPdfColor(o.accentColor), width: 1.5),
+                          borderRadius: pw.BorderRadius.circular(6),
+                        ),
+                        child: pw.Column(
+                          crossAxisAlignment: pw.CrossAxisAlignment.start,
+                          children: [
+                            pw.Text(o.title,
+                                style: pw.TextStyle(
+                                    fontWeight: pw.FontWeight.bold,
+                                    fontSize: 13,
+                                    color: _toPdfColor(o.accentColor))),
+                            if (o.body.isNotEmpty)
+                              pw.Text(o.body, style: pw.TextStyle(fontSize: o.fontSize * 0.85)),
+                            if (o.latex.isNotEmpty)
+                              pw.Text(o.latex, style: pw.TextStyle(fontSize: o.fontSize)),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
                   final (label, sz) = switch (o) {
                     TextCanvasObject t => (t.text, t.fontSize),
                     LatexCanvasObject l => (l.latex, l.fontSize),
                     PlotCanvasObject p => ('${p.title}: ${p.expression}', 12.0),
-                    ShapeCanvasObject s => ('[${s.shapeKind.label}]', 12.0),
+                    _ => ('', 12.0),
                   };
                   return pw.Positioned(
                     left: o.x,
@@ -1064,6 +1676,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       children: [
         InkCanvasViewport(
           page: _currentPage,
+          pageIndex: _pageIdx,
+          totalPages: _doc.pages.length,
           activeTool: _activeTool,
           penTool: _penTool,
           penColor: _penColor,
@@ -1076,6 +1690,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           fitRequest: _fitRequest,
           selectedObjectId: _selectedObjectId,
           selectedStrokeIds: _selectedStrokeIds,
+          activePathNodes: _activePathNodes,
           onZoomChanged: (z) {
             if ((z - _zoom).abs() > 0.008) {
               setState(() => _zoom = z);
@@ -1117,8 +1732,66 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           }),
           onEditObject: _editCanvasObject,
           onTapPlaceTool: _openObjectInsertDialog,
+          onAddPathNode: _addPathNode,
+          onFinishPathOpen: () => _finishBSplinePath(closed: false),
+          onFinishPathClosed: () => _finishBSplinePath(closed: true),
           onContextMenuRequest: _showCanvasContextMenu,
         ),
+
+        // Floating Inkscape B-Spline Path Builder Bar
+        if (_activeTool == ActiveTool.bspline)
+          Positioned(
+            bottom: 14,
+            left: 16,
+            right: 16,
+            child: Center(
+              child: Material(
+                elevation: 6,
+                borderRadius: BorderRadius.circular(12),
+                color: palette.surface,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        _activePathNodes.isEmpty
+                            ? 'B-Spline: Click canvas to place curve nodes (double-click to finish)'
+                            : 'B-Spline Nodes: ${_activePathNodes.length}',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      if (_activePathNodes.isNotEmpty) ...[
+                        TextButton.icon(
+                          onPressed: _undoPathNode,
+                          icon: const Icon(Icons.undo, size: 15),
+                          label: const Text('Undo Node'),
+                        ),
+                        FilledButton.tonal(
+                          onPressed: _activePathNodes.length >= 2
+                              ? () => _finishBSplinePath(closed: false)
+                              : null,
+                          child: const Text('Finish Open'),
+                        ),
+                        FilledButton(
+                          onPressed: _activePathNodes.length >= 3
+                              ? () => _finishBSplinePath(closed: true)
+                              : null,
+                          child: const Text('Close & Fill'),
+                        ),
+                        IconButton(
+                          tooltip: 'Discard Path',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () => setState(() => _activePathNodes = []),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
 
         // Floating Combined Lasso + HWR + Font Action Bar when strokes are lassoed
         if (_selectedStrokeIds.isNotEmpty)
@@ -1315,6 +1988,241 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               ),
             ),
           ),
+
+        // Floating Shape & B-Spline Path Style/Thickness Inspector
+        if (_selectedStrokeIds.isEmpty &&
+            (selObj is ShapeCanvasObject || selObj is PathCanvasObject))
+          Positioned(
+            top: 14,
+            left: 16,
+            right: 16,
+            child: Center(
+              child: Material(
+                elevation: 6,
+                borderRadius: BorderRadius.circular(12),
+                color: palette.surface,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (selObj is ShapeCanvasObject)
+                        DropdownButton<ShapeKind>(
+                          value: selObj.shapeKind,
+                          isDense: true,
+                          underline: const SizedBox.shrink(),
+                          items: ShapeKind.values
+                              .map((k) => DropdownMenuItem(
+                                    value: k,
+                                    child: Text(k.label, style: const TextStyle(fontSize: 12)),
+                                  ))
+                              .toList(),
+                          onChanged: (k) {
+                            if (k == null) return;
+                            final updated = selObj.copyWith(shapeKind: k);
+                            _mutateCurrentPage(_currentPage.copyWith(
+                              objects: _currentPage.objects
+                                  .map((o) => o.id == selObj.id ? updated : o)
+                                  .toList(),
+                            ));
+                          },
+                        ),
+                      DropdownButton<LineStyle>(
+                        value: selObj is ShapeCanvasObject
+                            ? selObj.lineStyle
+                            : (selObj as PathCanvasObject).lineStyle,
+                        isDense: true,
+                        underline: const SizedBox.shrink(),
+                        items: LineStyle.values
+                            .map((ls) => DropdownMenuItem(
+                                  value: ls,
+                                  child: Text(ls.label, style: const TextStyle(fontSize: 12)),
+                                ))
+                            .toList(),
+                        onChanged: (ls) {
+                          if (ls == null) return;
+                          final updated = selObj is ShapeCanvasObject
+                              ? selObj.copyWith(lineStyle: ls)
+                              : (selObj as PathCanvasObject).copyWith(lineStyle: ls);
+                          _mutateCurrentPage(_currentPage.copyWith(
+                            objects: _currentPage.objects
+                                .map((o) => o.id == selObj.id ? updated : o)
+                                .toList(),
+                          ));
+                        },
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Thinner Stroke',
+                        icon: const Icon(Icons.remove, size: 16),
+                        onPressed: () {
+                          final nextW = math.max(
+                            1.0,
+                            (selObj is ShapeCanvasObject
+                                    ? selObj.strokeWidth
+                                    : (selObj as PathCanvasObject).strokeWidth) -
+                                1.0,
+                          );
+                          final updated = selObj is ShapeCanvasObject
+                              ? selObj.copyWith(strokeWidth: nextW)
+                              : (selObj as PathCanvasObject).copyWith(strokeWidth: nextW);
+                          _mutateCurrentPage(_currentPage.copyWith(
+                            objects: _currentPage.objects
+                                .map((o) => o.id == selObj.id ? updated : o)
+                                .toList(),
+                          ));
+                        },
+                      ),
+                      Text(
+                        '${(selObj is ShapeCanvasObject ? selObj.strokeWidth : (selObj as PathCanvasObject).strokeWidth).toStringAsFixed(1)} px',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Thicker Stroke',
+                        icon: const Icon(Icons.add, size: 16),
+                        onPressed: () {
+                          final nextW = math.min(
+                            16.0,
+                            (selObj is ShapeCanvasObject
+                                    ? selObj.strokeWidth
+                                    : (selObj as PathCanvasObject).strokeWidth) +
+                                1.0,
+                          );
+                          final updated = selObj is ShapeCanvasObject
+                              ? selObj.copyWith(strokeWidth: nextW)
+                              : (selObj as PathCanvasObject).copyWith(strokeWidth: nextW);
+                          _mutateCurrentPage(_currentPage.copyWith(
+                            objects: _currentPage.objects
+                                .map((o) => o.id == selObj.id ? updated : o)
+                                .toList(),
+                          ));
+                        },
+                      ),
+                      if (selObj is PathCanvasObject) ...[
+                        FilterChip(
+                          label: const Text('Closed', style: TextStyle(fontSize: 12)),
+                          selected: selObj.closed,
+                          onSelected: (v) {
+                            final updated = selObj.copyWith(closed: v);
+                            _mutateCurrentPage(_currentPage.copyWith(
+                              objects: _currentPage.objects
+                                  .map((o) => o.id == selObj.id ? updated : o)
+                                  .toList(),
+                            ));
+                          },
+                        ),
+                        FilterChip(
+                          label: const Text('Arrow', style: TextStyle(fontSize: 12)),
+                          selected: selObj.arrowEnd,
+                          onSelected: (v) {
+                            final updated = selObj.copyWith(arrowEnd: v);
+                            _mutateCurrentPage(_currentPage.copyWith(
+                              objects: _currentPage.objects
+                                  .map((o) => o.id == selObj.id ? updated : o)
+                                  .toList(),
+                            ));
+                          },
+                        ),
+                      ],
+                      FilterChip(
+                        label: const Text('Fill', style: TextStyle(fontSize: 12)),
+                        selected: (selObj is ShapeCanvasObject
+                                ? selObj.fillColor
+                                : (selObj as PathCanvasObject).fillColor) !=
+                            null,
+                        onSelected: (v) {
+                          final fillHex = v ? colorToHex(_penColor) : null;
+                          final updated = selObj is ShapeCanvasObject
+                              ? selObj.copyWith(fillColor: fillHex, clearFillColor: !v)
+                              : (selObj as PathCanvasObject)
+                                  .copyWith(fillColor: fillHex, clearFillColor: !v);
+                          _mutateCurrentPage(_currentPage.copyWith(
+                            objects: _currentPage.objects
+                                .map((o) => o.id == selObj.id ? updated : o)
+                                .toList(),
+                          ));
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Delete Shape/Path',
+                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
+                        onPressed: _deleteSelection,
+                      ),
+                      IconButton(
+                        tooltip: 'Done',
+                        icon: const Icon(Icons.close, size: 17),
+                        onPressed: () => setState(() => _selectedObjectId = null),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+        // Floating Beamer Block Inspector
+        if (_selectedStrokeIds.isEmpty && selObj is BeamerBlockCanvasObject)
+          Positioned(
+            top: 14,
+            left: 16,
+            right: 16,
+            child: Center(
+              child: Material(
+                elevation: 6,
+                borderRadius: BorderRadius.circular(12),
+                color: palette.surface,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      DropdownButton<BeamerBlockKind>(
+                        value: selObj.blockKind,
+                        isDense: true,
+                        underline: const SizedBox.shrink(),
+                        items: BeamerBlockKind.values
+                            .map((k) => DropdownMenuItem(
+                                  value: k,
+                                  child: Text(k.label, style: const TextStyle(fontSize: 12)),
+                                ))
+                            .toList(),
+                        onChanged: (k) {
+                          if (k == null) return;
+                          final updated = selObj.copyWith(
+                            blockKind: k,
+                            accentColor: colorToHex(k.defaultColor),
+                          );
+                          _mutateCurrentPage(_currentPage.copyWith(
+                            objects: _currentPage.objects
+                                .map((o) => o.id == selObj.id ? updated : o)
+                                .toList(),
+                          ));
+                        },
+                      ),
+                      TextButton.icon(
+                        onPressed: () => _editCanvasObject(selObj),
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('Edit Block'),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete Block',
+                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
+                        onPressed: _deleteSelection,
+                      ),
+                      IconButton(
+                        tooltip: 'Done',
+                        icon: const Icon(Icons.close, size: 17),
+                        onPressed: () => setState(() => _selectedObjectId = null),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
 
@@ -1435,15 +2343,25 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                               icon: const Icon(Icons.auto_fix_high, size: 16),
                               label: const Text('HWR Convert'),
                             ),
-                            const SizedBox(width: 6),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              tooltip: 'Convert Math Ink → LaTeX Formula',
+                              icon: const Icon(Icons.functions, size: 19),
+                              onPressed: () => _convertStrokes(domain: 'math'),
+                            ),
+                            IconButton(
+                              tooltip: 'Present Slideshow (Beamer)',
+                              icon: const Icon(Icons.slideshow_outlined, size: 20),
+                              onPressed: _openPresenterMode,
+                            ),
                             IconButton(
                               icon: const Icon(Icons.grid_on_outlined),
-                              tooltip: 'Paper & Layout Settings',
+                              tooltip: 'Paper, Beamer & Layout Settings',
                               onPressed: _openPaperSettingsModal,
                             ),
                             IconButton(
                               icon: const Icon(Icons.ios_share_outlined),
-                              tooltip: 'Export PDF / JSON',
+                              tooltip: 'Export PDF / Beamer .tex / JSON',
                               onPressed: _openExportModal,
                             ),
                           ],
@@ -1457,6 +2375,82 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 
             // Top Horizontal Toolbar (when in Laptop/PC mode)
             if (!isTabletDockLeft) _buildToolDock(palette, vertical: false),
+            if (isTabletDockLeft &&
+                (_activeTool == ActiveTool.pen ||
+                    _activeTool == ActiveTool.shape ||
+                    _activeTool == ActiveTool.bspline))
+              Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: palette.surfaceElevated,
+                  border: Border(bottom: BorderSide(color: palette.border)),
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      if (_activeTool == ActiveTool.shape)
+                        DropdownButton<ShapeKind>(
+                          value: _activeShape,
+                          underline: const SizedBox.shrink(),
+                          items: ShapeKind.values
+                              .map((k) => DropdownMenuItem(
+                                    value: k,
+                                    child: Text(k.label, style: const TextStyle(fontSize: 13)),
+                                  ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setState(() => _activeShape = v);
+                          },
+                        )
+                      else if (_activeTool == ActiveTool.pen)
+                        DropdownButton<PenToolType>(
+                          value: _penTool,
+                          underline: const SizedBox.shrink(),
+                          items: PenToolType.values
+                              .map((p) => DropdownMenuItem(
+                                    value: p,
+                                    child: Text(p.label, style: const TextStyle(fontSize: 13)),
+                                  ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setState(() => _penTool = v);
+                          },
+                        )
+                      else
+                        const Text('B-Spline Style:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      const SizedBox(width: 10),
+                      DropdownButton<LineStyle>(
+                        value: _lineStyle,
+                        underline: const SizedBox.shrink(),
+                        items: LineStyle.values
+                            .map((ls) => DropdownMenuItem(
+                                  value: ls,
+                                  child: Text(ls.label, style: const TextStyle(fontSize: 13)),
+                                ))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _lineStyle = v);
+                        },
+                      ),
+                      SizedBox(
+                        width: 110,
+                        child: Slider(
+                          value: _penWidth.clamp(1.0, 16.0),
+                          min: 1.0,
+                          max: 16.0,
+                          onChanged: (v) => setState(() => _penWidth = v),
+                        ),
+                      ),
+                      Text(
+                        '${_penWidth.toStringAsFixed(1)}px',
+                        style: TextStyle(fontSize: 12, color: palette.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
 
             // Main Canvas + Optional Left Tablet Dock
             Expanded(
@@ -1482,8 +2476,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     icon: const Icon(Icons.chevron_left, size: 18),
                     onPressed: _pageIdx > 0 ? () => setState(() => _pageIdx--) : null,
                   ),
-                  Text('Page ${_pageIdx + 1} / ${_doc.pages.length}',
-                      style: TextStyle(fontSize: 12, color: palette.textPrimary)),
+                  Text(
+                    _currentPage.paperConfig.pageMode == 'beamer'
+                        ? 'Slide ${_pageIdx + 1} / ${_doc.pages.length}'
+                        : 'Page ${_pageIdx + 1} / ${_doc.pages.length}',
+                    style: TextStyle(fontSize: 12, color: palette.textPrimary),
+                  ),
                   IconButton(
                     icon: const Icon(Icons.chevron_right, size: 18),
                     onPressed:
@@ -1492,12 +2490,14 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                   TextButton.icon(
                     onPressed: _addPage,
                     icon: const Icon(Icons.add, size: 16),
-                    label: const Text('Add Page'),
+                    label: Text(_currentPage.paperConfig.pageMode == 'beamer'
+                        ? 'Add Slide'
+                        : 'Add Page'),
                   ),
                   const Spacer(),
                   Flexible(
                     child: Text(
-                      '${_currentPage.paperConfig.pageMode == "canvas" ? "Canvas" : _currentPage.paperConfig.sizeId.toUpperCase()} · ${widget.stylus.unit.formatPx(_currentPage.paperConfig.width, decimals: 0)} × ${widget.stylus.unit.formatPx(_currentPage.paperConfig.height, decimals: 0)}',
+                      '${_currentPage.paperConfig.pageMode == "beamer" ? "Beamer" : (_currentPage.paperConfig.pageMode == "canvas" ? "Canvas" : _currentPage.paperConfig.sizeId.toUpperCase())} · ${widget.stylus.unit.formatPx(_currentPage.paperConfig.width, decimals: 0)} × ${widget.stylus.unit.formatPx(_currentPage.paperConfig.height, decimals: 0)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: palette.textMuted),
@@ -1521,6 +2521,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       (ActiveTool.latex, Icons.functions, 'LaTeX Math'),
       (ActiveTool.plot, Icons.show_chart, 'Plot Graph'),
       (ActiveTool.shape, Icons.category_outlined, 'Shapes'),
+      (ActiveTool.bspline, Icons.timeline, 'B-Spline Path (Inkscape)'),
+      (ActiveTool.beamerBlock, Icons.view_agenda_outlined, 'Beamer Block'),
       (ActiveTool.ruler, Icons.straighten, 'Ruler'),
       (ActiveTool.pan, Icons.pan_tool_alt_outlined, 'Pan'),
     ];
@@ -1545,7 +2547,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               foregroundColor: selected ? palette.accent : palette.textPrimary,
             ),
             icon: Icon(item.$2, size: 20),
-            onPressed: () => setState(() => _activeTool = item.$1),
+            onPressed: () => setState(() {
+              if (_activeTool != item.$1 && item.$1 != ActiveTool.bspline) {
+                _activePathNodes = [];
+              }
+              _activeTool = item.$1;
+            }),
           ),
         );
       }),
@@ -1571,25 +2578,54 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       }),
       if (!vertical) ...[
         const VerticalDivider(width: 16),
-        DropdownButton<PenToolType>(
-          value: _penTool,
+        if (_activeTool == ActiveTool.shape)
+          DropdownButton<ShapeKind>(
+            value: _activeShape,
+            underline: const SizedBox.shrink(),
+            items: ShapeKind.values
+                .map((k) =>
+                    DropdownMenuItem(value: k, child: Text(k.label, style: const TextStyle(fontSize: 13))))
+                .toList(),
+            onChanged: (v) {
+              if (v != null) setState(() => _activeShape = v);
+            },
+          )
+        else
+          DropdownButton<PenToolType>(
+            value: _penTool,
+            underline: const SizedBox.shrink(),
+            items: PenToolType.values
+                .map((p) =>
+                    DropdownMenuItem(value: p, child: Text(p.label, style: const TextStyle(fontSize: 13))))
+                .toList(),
+            onChanged: (v) {
+              if (v != null) setState(() => _penTool = v);
+            },
+          ),
+        const SizedBox(width: 8),
+        DropdownButton<LineStyle>(
+          value: _lineStyle,
           underline: const SizedBox.shrink(),
-          items: PenToolType.values
-              .map((p) =>
-                  DropdownMenuItem(value: p, child: Text(p.label, style: const TextStyle(fontSize: 13))))
+          items: LineStyle.values
+              .map((ls) =>
+                  DropdownMenuItem(value: ls, child: Text(ls.label, style: const TextStyle(fontSize: 13))))
               .toList(),
           onChanged: (v) {
-            if (v != null) setState(() => _penTool = v);
+            if (v != null) setState(() => _lineStyle = v);
           },
         ),
         SizedBox(
-          width: 100,
+          width: 110,
           child: Slider(
-            value: _penWidth,
+            value: _penWidth.clamp(1.0, 16.0),
             min: 1.0,
-            max: 12.0,
+            max: 16.0,
             onChanged: (v) => setState(() => _penWidth = v),
           ),
+        ),
+        Text(
+          '${_penWidth.toStringAsFixed(1)}px',
+          style: TextStyle(fontSize: 12, color: palette.textMuted),
         ),
       ],
     ];

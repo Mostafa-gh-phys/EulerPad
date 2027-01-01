@@ -5,7 +5,7 @@ import 'package:eulerpad/models/notebook_models.dart';
 
 void main() {
   testWidgets(
-      'EulerPad renders Computer Modern title, Dashboard tabs, Workspace zoom/paper settings, and HWR controls',
+      'EulerPad renders Computer Modern title, Dashboard tabs, Beamer Deck, Shapes/B-Spline tools, and Paper & Layout modal',
       (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -21,15 +21,17 @@ void main() {
           modelsDir: '/tmp/models',
           paddleOcrReady: true,
           trocrInt8Ready: true,
-          rapidLatexReady: false,
-          activeBackend: 'TrOCR-Small Handwritten INT8 + PP-OCRv4 (ONNX)',
-          estimatedSizeMb: 127,
+          rapidLatexReady: true,
+          activeBackend: 'Embedded TrOCR-Base INT8 + RapidLaTeXOCR + PP-OCRv4 (ONNX)',
+          estimatedSizeMb: 465,
         ),
       ),
     );
 
     expect(find.text('EulerPad'), findsOneWidget);
     expect(find.text('Notebooks'), findsWidgets);
+    expect(find.text('New Notebook'), findsOneWidget);
+    expect(find.text('New Beamer Deck'), findsOneWidget);
     expect(find.text('File and Save'), findsWidgets);
     expect(find.text('Setting and Guide'), findsWidgets);
 
@@ -57,26 +59,49 @@ void main() {
     );
     expect(find.text('Pen Side / Barrel Button'), findsOneWidget);
 
-    // Return to Notebooks and create a new notebook to verify Workspace + Paper & Layout modal
+    // Return to Notebooks and create a Beamer Presentation Deck
     final notebooksTab = find.text('Notebooks').first;
     await tester.ensureVisible(notebooksTab);
     await tester.tap(notebooksTab);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('New Notebook'));
+
+    await tester.tap(find.text('New Beamer Deck'));
     await tester.pumpAndSettle();
 
     expect(find.byIcon(Icons.arrow_back), findsOneWidget);
     expect(find.text('HWR Convert'), findsOneWidget);
-    expect(find.byIcon(Icons.fit_screen_outlined), findsOneWidget);
+    expect(find.text('Slide 1 / 1'), findsOneWidget);
+    expect(find.text('Add Slide'), findsOneWidget);
+    expect(find.byIcon(Icons.slideshow_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.timeline), findsOneWidget);
 
-    // Open Paper, Canvas Mode & Layout Settings
+    // Verify Shapes tool shows ShapeKind and LineStyle selectors
+    await tester.tap(find.byIcon(Icons.category_outlined));
+    await tester.pumpAndSettle();
+    expect(find.byType(DropdownButton<ShapeKind>), findsOneWidget);
+    expect(find.byType(DropdownButton<LineStyle>), findsOneWidget);
+    await tester.tap(find.byType(DropdownButton<ShapeKind>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Vector Arrow').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Vector Arrow'), findsOneWidget);
+
+    // Open Paper, Canvas Mode, Beamer & Layout Settings
     final paperSettingsBtn = find.byIcon(Icons.grid_on_outlined);
     await tester.ensureVisible(paperSettingsBtn);
     await tester.tap(paperSettingsBtn);
     await tester.pumpAndSettle();
     expect(find.text('Paper, Canvas Mode & Layout Settings'), findsOneWidget);
+    expect(find.text('Beamer Slide'), findsOneWidget);
     expect(find.text('Canvas Board'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // Open Presenter Mode and close it
+    await tester.tap(find.byIcon(Icons.slideshow_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('Exit (Esc)'), findsOneWidget);
+    await tester.tap(find.text('Exit (Esc)'));
     await tester.pumpAndSettle();
   });
 }

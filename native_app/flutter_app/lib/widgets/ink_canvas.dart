@@ -11,8 +11,204 @@ import 'plot_painter.dart';
 
 enum CanvasFitRequest { none, centerPage, fitWidth, fitPage, actual100 }
 
+/// Evaluates an Inkscape-style uniform cubic B-spline through [nodes].
+/// Open splines clamp at endpoints so the curve meets the start and end nodes;
+/// closed splines wrap periodically for C2 smoothness around the loop.
+Path buildUniformCubicBSplinePath(List<Offset> nodes, {bool closed = false}) {
+  final path = Path();
+  if (nodes.isEmpty) return path;
+  if (nodes.length == 1) {
+    path.moveTo(nodes.first.dx, nodes.first.dy);
+    return path;
+  }
+  if (nodes.length == 2) {
+    path.moveTo(nodes.first.dx, nodes.first.dy);
+    path.lineTo(nodes.last.dx, nodes.last.dy);
+    if (closed) path.close();
+    return path;
+  }
+
+  final ctrl = <Offset>[];
+  if (closed) {
+    ctrl.add(nodes.last);
+    ctrl.addAll(nodes);
+    ctrl.add(nodes[0]);
+    ctrl.add(nodes[1]);
+  } else {
+    ctrl.add(nodes.first);
+    ctrl.add(nodes.first);
+    ctrl.addAll(nodes);
+    ctrl.add(nodes.last);
+    ctrl.add(nodes.last);
+  }
+
+  const subSteps = 18;
+  var moved = false;
+  for (var i = 0; i <= ctrl.length - 4; i++) {
+    final p0 = ctrl[i];
+    final p1 = ctrl[i + 1];
+    final p2 = ctrl[i + 2];
+    final p3 = ctrl[i + 3];
+    for (var s = 0; s <= subSteps; s++) {
+      if (i > 0 && s == 0) continue;
+      final t = s / subSteps;
+      final t2 = t * t;
+      final t3 = t2 * t;
+      final omt = 1.0 - t;
+      final b0 = (omt * omt * omt) / 6.0;
+      final b1 = (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0;
+      final b2 = (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0;
+      final b3 = t3 / 6.0;
+      final x = b0 * p0.dx + b1 * p1.dx + b2 * p2.dx + b3 * p3.dx;
+      final y = b0 * p0.dy + b1 * p1.dy + b2 * p2.dy + b3 * p3.dy;
+      if (!moved) {
+        path.moveTo(x, y);
+        moved = true;
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+  }
+  if (closed) {
+    path.close();
+  }
+  return path;
+}
+
+/// Strokes [path] using [style] (`solid`, `dashed`, `dotted`, `dashDot`).
+void drawStyledPath(Canvas canvas, Path path, Paint paint, LineStyle style) {
+  if (style == LineStyle.solid) {
+    canvas.drawPath(path, paint);
+    return;
+  }
+  final w = paint.strokeWidth.clamp(1.0, 20.0);
+  final pattern = switch (style) {
+    LineStyle.dashed => <double>[math.max(9.0, w * 3.4), math.max(5.5, w * 2.2)],
+    LineStyle.dotted => <double>[math.max(1.2, w * 0.35), math.max(4.5, w * 2.1)],
+    LineStyle.dashDot => <double>[
+        math.max(10.0, w * 3.6),
+        math.max(4.5, w * 1.9),
+        math.max(1.4, w * 0.4),
+        math.max(4.5, w * 1.9),
+      ],
+    LineStyle.solid => <double>[],
+  };
+  for (final ui.PathMetric metric in path.computeMetrics()) {
+    var dist = 0.0;
+    var patIdx = 0;
+    while (dist < metric.length) {
+      final segLen = pattern[patIdx % pattern.length];
+      final draw = patIdx.isEven;
+      final next = math.min(dist + segLen, metric.length);
+      if (draw && next > dist) {
+        canvas.drawPath(metric.extractPath(dist, next), paint);
+      }
+      dist = next;
+      patIdx++;
+    }
+  }
+}
+
+void drawArrowHead(
+  Canvas canvas,
+  Offset from,
+  Offset to,
+  Paint strokePaint,
+) {
+  final angle = math.atan2(to.dy - from.dy, to.dx - from.dx);
+  final headLen = math.max(11.0, strokePaint.strokeWidth * 3.6);
+  const spread = 0.46;
+  final p1 = Offset(
+    to.dx - headLen * math.cos(angle - spread),
+    to.dy - headLen * math.sin(angle - spread),
+  );
+  final p2 = Offset(
+    to.dx - headLen * math.cos(angle + spread),
+    to.dy - headLen * math.sin(angle + spread),
+  );
+  final headPaint = Paint()
+    ..color = strokePaint.color
+    ..strokeWidth = strokePaint.strokeWidth
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..style = PaintingStyle.stroke;
+  final headPath = Path()
+    ..moveTo(p1.dx, p1.dy)
+    ..lineTo(to.dx, to.dy)
+    ..lineTo(p2.dx, p2.dy);
+  canvas.drawPath(headPath, headPaint);
+}
+
+void paintShapeGeometry({
+  required Canvas canvas,
+  required ShapeKind kind,
+  required Size size,
+  required Offset pStart,
+  required Offset pEnd,
+  required Paint strokePaint,
+  required LineStyle lineStyle,
+  Color? fillColor,
+}) {
+  Path? mainPath;
+  switch (kind) {
+    case ShapeKind.rectangle:
+      mainPath = Path()..addRect(Offset.zero & size);
+    case ShapeKind.circle:
+      final d = math.min(size.width, size.height);
+      final left = (size.width - d) * 0.5;
+      final top = (size.height - d) * 0.5;
+      mainPath = Path()..addOval(Rect.fromLTWH(left, top, d, d));
+    case ShapeKind.ellipse:
+      mainPath = Path()..addOval(Offset.zero & size);
+    case ShapeKind.triangle:
+      mainPath = Path()
+        ..moveTo(size.width * 0.5, 2)
+        ..lineTo(size.width - 2, size.height - 2)
+        ..lineTo(2, size.height - 2)
+        ..close();
+    case ShapeKind.line:
+      mainPath = Path()
+        ..moveTo(pStart.dx, pStart.dy)
+        ..lineTo(pEnd.dx, pEnd.dy);
+    case ShapeKind.arrow:
+      mainPath = Path()
+        ..moveTo(pStart.dx, pStart.dy)
+        ..lineTo(pEnd.dx, pEnd.dy);
+    case ShapeKind.axes:
+      final cx = size.width * 0.5;
+      final cy = size.height * 0.5;
+      final axesPath = Path()
+        ..moveTo(4, cy)
+        ..lineTo(size.width - 4, cy)
+        ..moveTo(cx, size.height - 4)
+        ..lineTo(cx, 4);
+      drawStyledPath(canvas, axesPath, strokePaint, lineStyle);
+      drawArrowHead(canvas, Offset(4, cy), Offset(size.width - 4, cy), strokePaint);
+      drawArrowHead(canvas, Offset(cx, size.height - 4), Offset(cx, 4), strokePaint);
+      return;
+  }
+
+  if (fillColor != null &&
+      kind != ShapeKind.line &&
+      kind != ShapeKind.arrow) {
+    canvas.drawPath(
+      mainPath,
+      Paint()
+        ..color = fillColor
+        ..style = PaintingStyle.fill,
+    );
+  }
+  drawStyledPath(canvas, mainPath, strokePaint, lineStyle);
+  if (kind == ShapeKind.arrow) {
+    drawArrowHead(canvas, pStart, pEnd, strokePaint);
+  }
+}
+
 class InkCanvasViewport extends StatefulWidget {
   final NotebookPage page;
+  final int pageIndex;
+  final int totalPages;
+  final bool readOnly;
   final ActiveTool activeTool;
   final PenToolType penTool;
   final Color penColor;
@@ -25,6 +221,7 @@ class InkCanvasViewport extends StatefulWidget {
   final CanvasFitRequest fitRequest;
   final String? selectedObjectId;
   final Set<String> selectedStrokeIds;
+  final List<Offset> activePathNodes;
   final VoidCallback? onClearSelection;
   final ValueChanged<double>? onZoomChanged;
   final ValueChanged<InkStroke> onCommitStroke;
@@ -35,11 +232,17 @@ class InkCanvasViewport extends StatefulWidget {
   final ValueChanged<String?> onSelectObject;
   final ValueChanged<CanvasObject>? onEditObject;
   final ValueChanged<Offset>? onTapPlaceTool;
+  final ValueChanged<Offset>? onAddPathNode;
+  final VoidCallback? onFinishPathOpen;
+  final VoidCallback? onFinishPathClosed;
   final void Function(Offset canvasPos, Offset globalPos)? onContextMenuRequest;
 
   const InkCanvasViewport({
     super.key,
     required this.page,
+    this.pageIndex = 0,
+    this.totalPages = 1,
+    this.readOnly = false,
     required this.activeTool,
     required this.penTool,
     required this.penColor,
@@ -52,6 +255,7 @@ class InkCanvasViewport extends StatefulWidget {
     this.fitRequest = CanvasFitRequest.none,
     required this.selectedObjectId,
     required this.selectedStrokeIds,
+    this.activePathNodes = const [],
     this.onClearSelection,
     this.onZoomChanged,
     required this.onCommitStroke,
@@ -62,6 +266,9 @@ class InkCanvasViewport extends StatefulWidget {
     required this.onSelectObject,
     this.onEditObject,
     this.onTapPlaceTool,
+    this.onAddPathNode,
+    this.onFinishPathOpen,
+    this.onFinishPathClosed,
     this.onContextMenuRequest,
   });
 
@@ -75,6 +282,9 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   List<Offset> _lassoPoints = [];
   Offset? _shapeStart;
   Offset? _shapeEnd;
+  Offset? _pathHoverPos;
+  DateTime? _lastPathTapTime;
+  Offset? _lastPathTapPos;
   Offset _rulerOrigin = const Offset(110, 240);
   double _rulerAngle = 0.0;
   int? _activePointerId;
@@ -96,7 +306,10 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
       _hasCenteredInitial = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _lastViewportSize != Size.zero) {
-          _applyFit(CanvasFitRequest.centerPage, _lastViewportSize);
+          _applyFit(
+            widget.readOnly ? CanvasFitRequest.fitPage : CanvasFitRequest.centerPage,
+            _lastViewportSize,
+          );
         }
       });
     } else if (oldWidget.fitTriggerId != widget.fitTriggerId &&
@@ -107,6 +320,12 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
       });
     } else if ((widget.zoom - _internalZoom).abs() > 0.005) {
       _zoomAroundViewportCenter(widget.zoom);
+    }
+
+    if (oldWidget.activeTool == ActiveTool.bspline &&
+        widget.activeTool != ActiveTool.bspline &&
+        _pathHoverPos != null) {
+      setState(() => _pathHoverPos = null);
     }
   }
 
@@ -122,20 +341,26 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
     double targetScale;
     switch (mode) {
       case CanvasFitRequest.fitWidth:
-        targetScale = ((viewport.width - 56) / paper.width).clamp(0.30, 4.0);
+        targetScale = ((viewport.width - 56) / paper.width).clamp(0.25, 4.0);
       case CanvasFitRequest.fitPage:
         targetScale = math
             .min((viewport.width - 56) / paper.width, (viewport.height - 56) / paper.height)
-            .clamp(0.30, 4.0);
+            .clamp(0.25, 4.0);
       case CanvasFitRequest.actual100:
         targetScale = 1.0;
       case CanvasFitRequest.centerPage:
       case CanvasFitRequest.none:
-        targetScale = paper.pageMode == 'canvas'
-            ? math.min(0.85, ((viewport.width - 64) / paper.width).clamp(0.35, 1.0))
-            : (viewport.width < paper.width + 64
-                ? ((viewport.width - 48) / paper.width).clamp(0.42, 1.0)
-                : 1.0);
+        if (paper.pageMode == 'beamer') {
+          targetScale = math
+              .min((viewport.width - 64) / paper.width, (viewport.height - 64) / paper.height)
+              .clamp(0.30, 1.4);
+        } else if (paper.pageMode == 'canvas') {
+          targetScale = math.min(0.85, ((viewport.width - 64) / paper.width).clamp(0.30, 1.0));
+        } else {
+          targetScale = viewport.width < paper.width + 64
+              ? ((viewport.width - 48) / paper.width).clamp(0.38, 1.0)
+              : 1.0;
+        }
     }
 
     final scaledPaperW = paper.width * targetScale;
@@ -157,7 +382,7 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   }
 
   void _zoomAroundViewportCenter(double nextScale) {
-    final clamped = nextScale.clamp(0.30, 5.0);
+    final clamped = nextScale.clamp(0.25, 5.0);
     final center = _lastViewportSize == Size.zero
         ? const Offset(400, 300)
         : Offset(_lastViewportSize.width * 0.5, _lastViewportSize.height * 0.5);
@@ -165,7 +390,7 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   }
 
   void _zoomAroundFocalPoint(double nextScale, Offset viewportFocal) {
-    final clamped = nextScale.clamp(0.30, 5.0);
+    final clamped = nextScale.clamp(0.25, 5.0);
     final m = _transformCtrl.value;
     final curScale = m.getMaxScaleOnAxis();
     if (curScale <= 0) return;
@@ -188,7 +413,7 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   }
 
   void _handleViewportPointerSignal(PointerSignalEvent event) {
-    if (event is PointerScrollEvent) {
+    if (event is PointerScrollEvent && !widget.readOnly) {
       final dy = event.scrollDelta.dy;
       if (dy.abs() < 0.01) return;
       final factor = math.exp(-dy * 0.0018);
@@ -198,6 +423,7 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   }
 
   bool _shouldAcceptInkPointer(PointerEvent event) {
+    if (widget.readOnly) return false;
     if (widget.stylus.deviceMode == DeviceInputMode.tablet) {
       if (widget.stylus.penOnlyMode) {
         return event.kind == PointerDeviceKind.stylus ||
@@ -242,6 +468,8 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   }
 
   void _onPointerDown(PointerDownEvent e) {
+    if (widget.readOnly) return;
+
     final isMouseRightClick =
         e.kind == PointerDeviceKind.mouse && (e.buttons & kSecondaryMouseButton) != 0;
     final isStylusBarrel =
@@ -249,6 +477,10 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
     final isInvertedEraser = e.kind == PointerDeviceKind.invertedStylus;
 
     if (isMouseRightClick) {
+      if (widget.activeTool == ActiveTool.bspline && widget.activePathNodes.length >= 2) {
+        widget.onFinishPathOpen?.call();
+        return;
+      }
       widget.onContextMenuRequest?.call(e.localPosition, e.position);
       return;
     }
@@ -272,8 +504,35 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
 
     if (widget.activeTool == ActiveTool.text ||
         widget.activeTool == ActiveTool.latex ||
-        widget.activeTool == ActiveTool.plot) {
+        widget.activeTool == ActiveTool.plot ||
+        widget.activeTool == ActiveTool.beamerBlock) {
       widget.onTapPlaceTool?.call(e.localPosition);
+      return;
+    }
+
+    if (widget.activeTool == ActiveTool.bspline) {
+      final now = DateTime.now();
+      final pos = e.localPosition;
+      // Snap to first node to close loop when 3+ nodes already placed
+      if (widget.activePathNodes.length >= 3 &&
+          (pos - widget.activePathNodes.first).distance <= 16.0) {
+        _lastPathTapTime = null;
+        widget.onFinishPathClosed?.call();
+        return;
+      }
+      // Double-click finishes open B-spline path cleanly
+      if (_lastPathTapTime != null &&
+          _lastPathTapPos != null &&
+          now.difference(_lastPathTapTime!).inMilliseconds < 320 &&
+          (pos - _lastPathTapPos!).distance < 12.0 &&
+          widget.activePathNodes.length >= 2) {
+        _lastPathTapTime = null;
+        widget.onFinishPathOpen?.call();
+        return;
+      }
+      _lastPathTapTime = now;
+      _lastPathTapPos = pos;
+      widget.onAddPathNode?.call(pos);
       return;
     }
 
@@ -308,7 +567,7 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   }
 
   void _onPointerMove(PointerMoveEvent e) {
-    if (_activePointerId != e.pointer) return;
+    if (widget.readOnly || _activePointerId != e.pointer) return;
     final isStylusBarrel =
         e.kind == PointerDeviceKind.stylus && (e.buttons & kSecondaryStylusButton) != 0;
     final isBarrelErase = e.kind == PointerDeviceKind.invertedStylus ||
@@ -355,7 +614,7 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   }
 
   void _onPointerUp(PointerUpEvent e) {
-    if (_activePointerId != e.pointer) return;
+    if (widget.readOnly || _activePointerId != e.pointer) return;
     _activePointerId = null;
 
     if (_barrelLassoActive || widget.activeTool == ActiveTool.lasso) {
@@ -365,27 +624,46 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
     }
 
     if (widget.activeTool == ActiveTool.shape && _shapeStart != null && _shapeEnd != null) {
-      final left = math.min(_shapeStart!.dx, _shapeEnd!.dx);
-      final top = math.min(_shapeStart!.dy, _shapeEnd!.dy);
-      final w = (_shapeStart!.dx - _shapeEnd!.dx).abs();
-      final h = (_shapeStart!.dy - _shapeEnd!.dy).abs();
+      final p0 = _shapeStart!;
+      final p1 = _shapeEnd!;
       setState(() {
         _shapeStart = null;
         _shapeEnd = null;
       });
-      if (w > 10 || h > 10) {
+      final dist = (p1 - p0).distance;
+      if (dist > 8.0) {
+        final isDirectional =
+            widget.activeShape == ShapeKind.line || widget.activeShape == ShapeKind.arrow;
+        final pad = isDirectional ? 12.0 : 0.0;
+        final minX = math.min(p0.dx, p1.dx) - pad;
+        final minY = math.min(p0.dy, p1.dy) - pad;
+        final maxX = math.max(p0.dx, p1.dx) + pad;
+        final maxY = math.max(p0.dy, p1.dy) + pad;
+        final boxW = math.max(24.0, maxX - minX);
+        final boxH = math.max(24.0, maxY - minY);
+        final normSx = isDirectional ? ((p0.dx - minX) / boxW).clamp(0.0, 1.0) : 0.0;
+        final normSy = isDirectional ? ((p0.dy - minY) / boxH).clamp(0.0, 1.0) : 0.0;
+        final normEx = isDirectional ? ((p1.dx - minX) / boxW).clamp(0.0, 1.0) : 1.0;
+        final normEy = isDirectional ? ((p1.dy - minY) / boxH).clamp(0.0, 1.0) : 1.0;
+        final newId = 'shape_${DateTime.now().microsecondsSinceEpoch}';
         widget.onAddObject(
           ShapeCanvasObject(
-            id: 'shape_${DateTime.now().microsecondsSinceEpoch}',
-            x: left,
-            y: top,
-            width: math.max(24, w),
-            height: math.max(24, h),
+            id: newId,
+            x: minX,
+            y: minY,
+            width: boxW,
+            height: boxH,
             shapeKind: widget.activeShape,
             strokeColor: colorToHex(widget.penColor),
             strokeWidth: widget.penWidth,
+            lineStyle: widget.lineStyle,
+            startX: normSx,
+            startY: normSy,
+            endX: normEx,
+            endY: normEy,
           ),
         );
+        widget.onSelectObject(newId);
       }
       return;
     }
@@ -482,8 +760,15 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
   Widget build(BuildContext context) {
     final paper = widget.page.paperConfig;
     final panEnabled = widget.activeTool == ActiveTool.pan ||
-        (widget.stylus.deviceMode == DeviceInputMode.tablet && widget.stylus.touchNavigation);
+        (!widget.readOnly &&
+            widget.stylus.deviceMode == DeviceInputMode.tablet &&
+            widget.stylus.touchNavigation);
     final isCanvasMode = paper.pageMode == 'canvas';
+    final isBeamerMode = paper.pageMode == 'beamer';
+    final beamerTheme = resolveBeamerTheme(paper.beamerTheme);
+    final bgColor = (isBeamerMode && paper.backgroundColor.toUpperCase() == '#FFFFFF')
+        ? beamerTheme.slideBg
+        : hexToColor(paper.backgroundColor, fallback: Colors.white);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -498,7 +783,10 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
             !_hasCenteredInitial) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
-              _applyFit(CanvasFitRequest.centerPage, viewport);
+              _applyFit(
+                widget.readOnly ? CanvasFitRequest.fitPage : CanvasFitRequest.centerPage,
+                viewport,
+              );
             }
           });
         }
@@ -508,10 +796,10 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
           child: InteractiveViewer(
             transformationController: _transformCtrl,
             constrained: false,
-            minScale: 0.30,
+            minScale: 0.25,
             maxScale: 5.0,
             panEnabled: panEnabled,
-            scaleEnabled: true,
+            scaleEnabled: !widget.readOnly,
             boundaryMargin: EdgeInsets.all(isCanvasMode ? 2400 : 1200),
             onInteractionUpdate: (_) {
               final curScale = _transformCtrl.value.getMaxScaleOnAxis();
@@ -522,125 +810,164 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
             },
             child: Padding(
               padding: const EdgeInsets.all(_outerPad),
-              child: Listener(
-                behavior: HitTestBehavior.opaque,
-                onPointerDown: _onPointerDown,
-                onPointerMove: _onPointerMove,
-                onPointerUp: _onPointerUp,
-                child: Container(
-                  width: paper.width,
-                  height: paper.height,
-                  decoration: BoxDecoration(
-                    color: hexToColor(paper.backgroundColor, fallback: Colors.white),
-                    borderRadius: BorderRadius.circular(isCanvasMode ? 8 : 4),
-                    border: isCanvasMode
-                        ? Border.all(
-                            color: hexToColor(paper.gridColor).withValues(alpha: 0.65),
-                            width: 1.5,
-                          )
-                        : null,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: isCanvasMode ? 0.08 : 0.16),
-                        blurRadius: isCanvasMode ? 14 : 26,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(isCanvasMode ? 8 : 4),
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        // 1. Paper / Canvas template background (vector lines)
-                        Positioned.fill(
-                          child: CustomPaint(
-                            painter: _PaperBackgroundPainter(paper: paper),
-                          ),
+              child: MouseRegion(
+                onHover: widget.activeTool == ActiveTool.bspline
+                    ? (ev) => setState(() => _pathHoverPos = ev.localPosition)
+                    : null,
+                onExit: widget.activeTool == ActiveTool.bspline
+                    ? (_) => setState(() => _pathHoverPos = null)
+                    : null,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: _onPointerDown,
+                  onPointerMove: _onPointerMove,
+                  onPointerUp: _onPointerUp,
+                  child: Container(
+                    width: paper.width,
+                    height: paper.height,
+                    decoration: BoxDecoration(
+                      color: bgColor,
+                      borderRadius: BorderRadius.circular(isCanvasMode ? 8 : (isBeamerMode ? 6 : 4)),
+                      border: isCanvasMode
+                          ? Border.all(
+                              color: hexToColor(paper.gridColor).withValues(alpha: 0.65),
+                              width: 1.5,
+                            )
+                          : isBeamerMode
+                              ? Border.all(
+                                  color: beamerTheme.primary.withValues(alpha: 0.28),
+                                  width: 1.5,
+                                )
+                              : null,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: isCanvasMode ? 0.08 : 0.18),
+                          blurRadius: isCanvasMode ? 14 : 28,
+                          offset: const Offset(0, 8),
                         ),
-
-                        // 2. Vector Ink Strokes + Active Stroke + Lasso + Shape preview
-                        Positioned.fill(
-                          child: CustomPaint(
-                            painter: _VectorInkPainter(
-                              strokes: widget.page.strokes,
-                              activePoints: _activePoints,
-                              activePenTool: widget.penTool,
-                              activeColor: widget.penColor,
-                              activeWidth: widget.penWidth,
-                              activeLineStyle: widget.lineStyle,
-                              pressureCurve: widget.stylus.pressureCurve,
-                              selectedStrokeIds: widget.selectedStrokeIds,
-                              lassoPoints: _lassoPoints,
-                              shapeStart: _shapeStart,
-                              shapeEnd: _shapeEnd,
-                              activeShape: widget.activeShape,
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(isCanvasMode ? 8 : (isBeamerMode ? 6 : 4)),
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          // 1. Paper / Canvas template background
+                          Positioned.fill(
+                            child: CustomPaint(
+                              painter: _PaperBackgroundPainter(paper: paper),
                             ),
                           ),
-                        ),
 
-                        // 3. Vector Canvas Objects (Text, LaTeX, Function Plots, Shapes)
-                        ...widget.page.objects.map((obj) {
-                          final isSelected = obj.id == widget.selectedObjectId;
-                          return Positioned(
-                            left: obj.x,
-                            top: obj.y,
-                            child: GestureDetector(
-                              onTap: () => widget.onSelectObject(obj.id),
-                              onDoubleTap: () => widget.onEditObject?.call(obj),
-                              onPanUpdate: (d) {
-                                widget.onUpdateObject(_moveObject(obj, d.delta.dx, d.delta.dy));
-                              },
-                              child: _buildCanvasObjectWidget(obj, isSelected),
-                            ),
-                          );
-                        }),
-
-                        // 4. Calibrated Engineering Ruler Overlay
-                        if (widget.activeTool == ActiveTool.ruler)
-                          Positioned(
-                            left: _rulerOrigin.dx,
-                            top: _rulerOrigin.dy,
-                            child: GestureDetector(
-                              onPanUpdate: (d) {
-                                setState(() {
-                                  _rulerOrigin += d.delta;
-                                });
-                              },
-                              child: Transform.rotate(
-                                angle: _rulerAngle,
-                                alignment: Alignment.topLeft,
-                                child: Container(
-                                  width: 420,
-                                  height: 46,
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF8FAFC).withValues(alpha: 0.9),
-                                    border: Border.all(color: const Color(0xFF475569)),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: CustomPaint(
-                                          painter: _RulerTicksPainter(unit: widget.stylus.unit),
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Rotate ruler 15°',
-                                        icon: const Icon(Icons.rotate_right, size: 16),
-                                        onPressed: () {
-                                          setState(() {
-                                            _rulerAngle += math.pi / 12;
-                                          });
-                                        },
-                                      ),
-                                    ],
+                          // 2. Beamer Slide Chrome (Header Banner & Footer Strip)
+                          if (isBeamerMode && paper.showBeamerChrome)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: CustomPaint(
+                                  painter: _BeamerChromePainter(
+                                    paper: paper,
+                                    theme: beamerTheme,
+                                    pageIndex: widget.pageIndex,
+                                    totalPages: widget.totalPages,
                                   ),
                                 ),
                               ),
                             ),
+
+                          // 3. Vector Ink Strokes + Active Stroke + Lasso + Live Shape / B-Spline preview
+                          Positioned.fill(
+                            child: CustomPaint(
+                              painter: _VectorInkPainter(
+                                strokes: widget.page.strokes,
+                                activePoints: _activePoints,
+                                activePenTool: widget.penTool,
+                                activeColor: widget.penColor,
+                                activeWidth: widget.penWidth,
+                                activeLineStyle: widget.lineStyle,
+                                pressureCurve: widget.stylus.pressureCurve,
+                                selectedStrokeIds: widget.selectedStrokeIds,
+                                lassoPoints: _lassoPoints,
+                                shapeStart: _shapeStart,
+                                shapeEnd: _shapeEnd,
+                                activeShape: widget.activeShape,
+                                activePathNodes: widget.activePathNodes,
+                                pathHoverPos: _pathHoverPos,
+                              ),
+                            ),
                           ),
-                      ],
+
+                          // 4. Vector Canvas Objects (Text, LaTeX, Plots, Shapes, B-Spline Paths, Beamer Blocks)
+                          ...widget.page.objects.map((obj) {
+                            final isSelected = !widget.readOnly && obj.id == widget.selectedObjectId;
+                            return Positioned(
+                              left: obj.x,
+                              top: obj.y,
+                              child: widget.readOnly
+                                  ? _buildCanvasObjectWidget(obj, false)
+                                  : GestureDetector(
+                                      behavior: HitTestBehavior.translucent,
+                                      onTap: () => widget.onSelectObject(obj.id),
+                                      onDoubleTap: () => widget.onEditObject?.call(obj),
+                                      onPanUpdate: (d) {
+                                        widget.onUpdateObject(
+                                          _moveObject(obj, d.delta.dx, d.delta.dy),
+                                        );
+                                      },
+                                      child: _buildCanvasObjectWidget(obj, isSelected),
+                                    ),
+                            );
+                          }),
+
+                          // 5. Draggable B-Spline Control Nodes when a PathCanvasObject is selected
+                          if (!widget.readOnly)
+                            ..._buildSelectedPathHandles(),
+
+                          // 6. Calibrated Engineering Ruler Overlay
+                          if (!widget.readOnly && widget.activeTool == ActiveTool.ruler)
+                            Positioned(
+                              left: _rulerOrigin.dx,
+                              top: _rulerOrigin.dy,
+                              child: GestureDetector(
+                                onPanUpdate: (d) {
+                                  setState(() {
+                                    _rulerOrigin += d.delta;
+                                  });
+                                },
+                                child: Transform.rotate(
+                                  angle: _rulerAngle,
+                                  alignment: Alignment.topLeft,
+                                  child: Container(
+                                    width: 420,
+                                    height: 46,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF8FAFC).withValues(alpha: 0.9),
+                                      border: Border.all(color: const Color(0xFF475569)),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: CustomPaint(
+                                            painter: _RulerTicksPainter(unit: widget.stylus.unit),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Rotate ruler 15°',
+                                          icon: const Icon(Icons.rotate_right, size: 16),
+                                          onPressed: () {
+                                            setState(() {
+                                              _rulerAngle += math.pi / 12;
+                                            });
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -650,6 +977,62 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
         );
       },
     );
+  }
+
+  List<Widget> _buildSelectedPathHandles() {
+    if (widget.selectedObjectId == null) return const [];
+    PathCanvasObject? selectedPath;
+    for (final o in widget.page.objects) {
+      if (o.id == widget.selectedObjectId && o is PathCanvasObject) {
+        selectedPath = o;
+        break;
+      }
+    }
+    if (selectedPath == null) return const [];
+    final pathObj = selectedPath;
+    return [
+      for (var i = 0; i < pathObj.points.length; i++)
+        Positioned(
+          left: pathObj.x + pathObj.points[i].x - 7,
+          top: pathObj.y + pathObj.points[i].y - 7,
+          child: GestureDetector(
+            onPanUpdate: (d) {
+              final absNodes = <Offset>[];
+              for (var k = 0; k < pathObj.points.length; k++) {
+                final base = Offset(
+                  pathObj.x + pathObj.points[k].x,
+                  pathObj.y + pathObj.points[k].y,
+                );
+                absNodes.add(k == i ? base + d.delta : base);
+              }
+              final rebuilt = PathCanvasObject.fromAbsoluteNodes(
+                id: pathObj.id,
+                absNodes: absNodes,
+                closed: pathObj.closed,
+                arrowEnd: pathObj.arrowEnd,
+                lineStyle: pathObj.lineStyle,
+                strokeColor: pathObj.strokeColor,
+                strokeWidth: pathObj.strokeWidth,
+                fillColor: pathObj.fillColor,
+              );
+              widget.onUpdateObject(rebuilt);
+            },
+            child: Tooltip(
+              message: 'Drag B-Spline Node ${i + 1}',
+              child: Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: i == 0 ? const Color(0xFF4338CA) : Colors.white,
+                  shape: i == 0 ? BoxShape.circle : BoxShape.rectangle,
+                  borderRadius: i == 0 ? null : BorderRadius.circular(3),
+                  border: Border.all(color: const Color(0xFF4338CA), width: 2),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ];
   }
 
   CanvasObject _moveObject(CanvasObject obj, double dx, double dy) {
@@ -671,16 +1054,9 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
           yMax: p.yMax,
           color: p.color,
         ),
-      ShapeCanvasObject s => ShapeCanvasObject(
-          id: s.id,
-          x: s.x + dx,
-          y: s.y + dy,
-          width: s.width,
-          height: s.height,
-          shapeKind: s.shapeKind,
-          strokeColor: s.strokeColor,
-          strokeWidth: s.strokeWidth,
-        ),
+      ShapeCanvasObject s => s.copyWith(x: s.x + dx, y: s.y + dy),
+      PathCanvasObject path => path.copyWith(x: path.x + dx, y: path.y + dy),
+      BeamerBlockCanvasObject b => b.copyWith(x: b.x + dx, y: b.y + dy),
     };
   }
 
@@ -734,8 +1110,240 @@ class _InkCanvasViewportState extends State<InkCanvasViewport> {
           size: Size(s.width, s.height),
           painter: _ShapeObjectPainter(shape: s, selected: selected),
         );
+      case PathCanvasObject p:
+        return CustomPaint(
+          size: Size(p.width, p.height),
+          painter: _BSplinePathPainter(pathObj: p, selected: selected),
+        );
+      case BeamerBlockCanvasObject b:
+        return _BeamerBlockCard(block: b, selected: selected);
     }
   }
+}
+
+class _BeamerBlockCard extends StatelessWidget {
+  final BeamerBlockCanvasObject block;
+  final bool selected;
+
+  const _BeamerBlockCard({required this.block, required this.selected});
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = hexToColor(block.accentColor, fallback: block.blockKind.defaultColor);
+    final icon = switch (block.blockKind) {
+      BeamerBlockKind.theorem => Icons.auto_awesome_mosaic,
+      BeamerBlockKind.alert => Icons.warning_amber_rounded,
+      BeamerBlockKind.example => Icons.lightbulb_outline,
+      BeamerBlockKind.note => Icons.push_pin_outlined,
+    };
+
+    return Container(
+      width: math.max(220, block.width),
+      constraints: BoxConstraints(minHeight: math.max(72, block.height)),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: selected ? const Color(0xFF4338CA) : accent.withValues(alpha: 0.72),
+          width: selected ? 2.2 : 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: 0.12),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            color: accent,
+            child: Row(
+              children: [
+                Icon(icon, size: 16, color: Colors.white),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    block.title.isEmpty ? block.blockKind.label : block.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (block.body.trim().isNotEmpty)
+                  Text(
+                    block.body,
+                    style: resolveCanvasTextStyle(
+                      fontFamily: block.fontFamily,
+                      fontSize: block.fontSize,
+                      color: const Color(0xFF0F172A),
+                    ),
+                  ),
+                if (block.latex.trim().isNotEmpty) ...[
+                  if (block.body.trim().isNotEmpty) const SizedBox(height: 8),
+                  Center(
+                    child: Math.tex(
+                      block.latex,
+                      textStyle: TextStyle(
+                        fontSize: block.fontSize + 2,
+                        color: const Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BeamerChromePainter extends CustomPainter {
+  final PaperConfig paper;
+  final BeamerThemePreset theme;
+  final int pageIndex;
+  final int totalPages;
+
+  _BeamerChromePainter({
+    required this.paper,
+    required this.theme,
+    required this.pageIndex,
+    required this.totalPages,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final headerH = size.width >= 1000 ? 78.0 : 66.0;
+    final footerH = 28.0;
+
+    // Header gradient banner
+    final headerRect = Rect.fromLTWH(0, 0, size.width, headerH);
+    final headerPaint = Paint()
+      ..shader = ui.Gradient.linear(
+        Offset.zero,
+        Offset(size.width, 0),
+        [theme.primary, theme.secondary],
+      );
+    canvas.drawRect(headerRect, headerPaint);
+
+    // Accent strip under header
+    canvas.drawRect(
+      Rect.fromLTWH(0, headerH - 3.5, size.width, 3.5),
+      Paint()..color = theme.accent,
+    );
+
+    final titleText = paper.beamerTitle.trim().isNotEmpty
+        ? paper.beamerTitle.trim()
+        : 'Frame ${pageIndex + 1}: Scientific Presentation';
+    final titlePainter = TextPainter(
+      text: TextSpan(
+        text: titleText,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: size.width >= 1000 ? 23 : 19,
+          fontWeight: FontWeight.w700,
+          fontFamily: 'CMU Serif',
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: size.width - 56);
+    titlePainter.paint(canvas, Offset(28, paper.beamerSubtitle.trim().isNotEmpty ? 13 : 22));
+
+    if (paper.beamerSubtitle.trim().isNotEmpty) {
+      final subPainter = TextPainter(
+        text: TextSpan(
+          text: paper.beamerSubtitle.trim(),
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.86),
+            fontSize: 13.5,
+            fontWeight: FontWeight.w400,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: size.width - 56);
+      subPainter.paint(canvas, const Offset(28, 44));
+    }
+
+    // Madrid / Beamer 3-column infoline footer
+    final yFoot = size.height - footerH;
+    final thirdW = size.width / 3.0;
+    canvas.drawRect(
+      Rect.fromLTWH(0, yFoot, thirdW, footerH),
+      Paint()..color = theme.primary,
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(thirdW, yFoot, thirdW, footerH),
+      Paint()..color = theme.secondary,
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(thirdW * 2, yFoot, thirdW, footerH),
+      Paint()..color = theme.accent,
+    );
+
+    void drawFootLabel(String text, double x, double maxW, TextAlign align) {
+      if (text.isEmpty) return;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w500),
+        ),
+        textDirection: TextDirection.ltr,
+        textAlign: align,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(minWidth: maxW, maxWidth: maxW);
+      tp.paint(canvas, Offset(x, yFoot + 7));
+    }
+
+    drawFootLabel(
+      paper.beamerAuthor.trim().isNotEmpty ? paper.beamerAuthor.trim() : 'EulerPad Presenter',
+      14,
+      thirdW - 28,
+      TextAlign.left,
+    );
+    drawFootLabel(
+      paper.beamerRunningTitle.trim().isNotEmpty ? paper.beamerRunningTitle.trim() : 'EulerPad Beamer Deck',
+      thirdW + 10,
+      thirdW - 20,
+      TextAlign.center,
+    );
+    drawFootLabel(
+      'Slide ${pageIndex + 1} / $totalPages',
+      thirdW * 2 + 10,
+      thirdW - 24,
+      TextAlign.right,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _BeamerChromePainter oldDelegate) =>
+      oldDelegate.paper != paper ||
+      oldDelegate.theme.id != theme.id ||
+      oldDelegate.pageIndex != pageIndex ||
+      oldDelegate.totalPages != totalPages;
 }
 
 class _PaperBackgroundPainter extends CustomPainter {
@@ -781,7 +1389,8 @@ class _PaperBackgroundPainter extends CustomPainter {
         }
       }
     }
-    if ((paper.showMargins || paper.templateId == 'cornell') && paper.pageMode != 'canvas') {
+    if ((paper.showMargins || paper.templateId == 'cornell') &&
+        paper.pageMode == 'paper') {
       final marginX =
           paper.templateId == 'cornell' ? math.max(140.0, paper.marginLeft) : paper.marginLeft;
       canvas.drawLine(
@@ -812,6 +1421,8 @@ class _VectorInkPainter extends CustomPainter {
   final Offset? shapeStart;
   final Offset? shapeEnd;
   final ShapeKind activeShape;
+  final List<Offset> activePathNodes;
+  final Offset? pathHoverPos;
 
   _VectorInkPainter({
     required this.strokes,
@@ -826,6 +1437,8 @@ class _VectorInkPainter extends CustomPainter {
     required this.shapeStart,
     required this.shapeEnd,
     required this.activeShape,
+    required this.activePathNodes,
+    required this.pathHoverPos,
   });
 
   double _mapPressure(double p) {
@@ -861,7 +1474,7 @@ class _VectorInkPainter extends CustomPainter {
         path.lineTo(points[i].x, points[i].y);
       }
       paint.strokeWidth = baseW;
-      _drawDashedPath(canvas, path, paint, style == LineStyle.dotted ? 2.0 : 8.0, 6.0);
+      drawStyledPath(canvas, path, paint, style);
     } else if (points.length == 1) {
       canvas.drawCircle(
         Offset(points.first.x, points.first.y),
@@ -894,23 +1507,6 @@ class _VectorInkPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.4,
       );
-    }
-  }
-
-  void _drawDashedPath(
-    Canvas canvas,
-    Path path,
-    Paint paint,
-    double dashLen,
-    double gapLen,
-  ) {
-    for (final ui.PathMetric metric in path.computeMetrics()) {
-      var dist = 0.0;
-      while (dist < metric.length) {
-        final next = math.min(dist + dashLen, metric.length);
-        canvas.drawPath(metric.extractPath(dist, next), paint);
-        dist += dashLen + gapLen;
-      }
     }
   }
 
@@ -962,15 +1558,94 @@ class _VectorInkPainter extends CustomPainter {
       );
     }
 
+    // Live Shape Drag Preview matching the exact ShapeKind & LineStyle
     if (shapeStart != null && shapeEnd != null) {
-      final rect = Rect.fromPoints(shapeStart!, shapeEnd!);
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..color = activeColor.withValues(alpha: 0.7)
+      final p0 = shapeStart!;
+      final p1 = shapeEnd!;
+      final isDir = activeShape == ShapeKind.line || activeShape == ShapeKind.arrow;
+      final pad = isDir ? 12.0 : 0.0;
+      final left = math.min(p0.dx, p1.dx) - pad;
+      final top = math.min(p0.dy, p1.dy) - pad;
+      final w = math.max(24.0, (math.max(p0.dx, p1.dx) - math.min(p0.dx, p1.dx)) + pad * 2);
+      final h = math.max(24.0, (math.max(p0.dy, p1.dy) - math.min(p0.dy, p1.dy)) + pad * 2);
+
+      canvas.save();
+      canvas.translate(left, top);
+      paintShapeGeometry(
+        canvas: canvas,
+        kind: activeShape,
+        size: Size(w, h),
+        pStart: Offset(p0.dx - left, p0.dy - top),
+        pEnd: Offset(p1.dx - left, p1.dy - top),
+        strokePaint: Paint()
+          ..color = activeColor.withValues(alpha: 0.85)
+          ..strokeWidth = activeWidth
           ..style = PaintingStyle.stroke
-          ..strokeWidth = activeWidth,
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+        lineStyle: activeLineStyle,
       );
+      canvas.restore();
+    }
+
+    // Live Inkscape B-Spline Preview
+    if (activePathNodes.isNotEmpty) {
+      final previewNodes = [
+        ...activePathNodes,
+        if (pathHoverPos != null) pathHoverPos!,
+      ];
+      // Control polygon in muted dashed guide
+      if (previewNodes.length >= 2) {
+        final ctrlPoly = Path()..moveTo(previewNodes.first.dx, previewNodes.first.dy);
+        for (var i = 1; i < previewNodes.length; i++) {
+          ctrlPoly.lineTo(previewNodes[i].dx, previewNodes[i].dy);
+        }
+        drawStyledPath(
+          canvas,
+          ctrlPoly,
+          Paint()
+            ..color = const Color(0xFF6366F1).withValues(alpha: 0.45)
+            ..strokeWidth = 1.1
+            ..style = PaintingStyle.stroke,
+          LineStyle.dashed,
+        );
+      }
+      // Uniform Cubic B-Spline preview curve
+      final splinePath = buildUniformCubicBSplinePath(previewNodes);
+      drawStyledPath(
+        canvas,
+        splinePath,
+        Paint()
+          ..color = activeColor
+          ..strokeWidth = activeWidth
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+        activeLineStyle,
+      );
+      // Control point handles
+      for (var i = 0; i < activePathNodes.length; i++) {
+        final pt = activePathNodes[i];
+        final isStartSnap = i == 0 &&
+            activePathNodes.length >= 3 &&
+            pathHoverPos != null &&
+            (pathHoverPos! - pt).distance <= 16.0;
+        canvas.drawCircle(
+          pt,
+          isStartSnap ? 7.5 : 4.5,
+          Paint()
+            ..color = isStartSnap ? const Color(0xFF10B981) : Colors.white
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawCircle(
+          pt,
+          isStartSnap ? 7.5 : 4.5,
+          Paint()
+            ..color = isStartSnap ? const Color(0xFF047857) : const Color(0xFF4338CA)
+            ..strokeWidth = 1.8
+            ..style = PaintingStyle.stroke,
+        );
+      }
     }
   }
 
@@ -993,42 +1668,26 @@ class _ShapeObjectPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
-    switch (shape.shapeKind) {
-      case ShapeKind.rectangle:
-        canvas.drawRect(Offset.zero & size, paint);
-      case ShapeKind.circle:
-        final d = math.min(size.width, size.height);
-        canvas.drawOval(Rect.fromLTWH(0, 0, d, d), paint);
-      case ShapeKind.ellipse:
-        canvas.drawOval(Offset.zero & size, paint);
-      case ShapeKind.triangle:
-        final p = Path()
-          ..moveTo(size.width * 0.5, 0)
-          ..lineTo(size.width, size.height)
-          ..lineTo(0, size.height)
-          ..close();
-        canvas.drawPath(p, paint);
-      case ShapeKind.line:
-        canvas.drawLine(Offset(0, size.height), Offset(size.width, 0), paint);
-      case ShapeKind.arrow:
-        final end = Offset(size.width, size.height * 0.5);
-        canvas.drawLine(Offset(0, size.height * 0.5), end, paint);
-        canvas.drawLine(end, Offset(end.dx - 10, end.dy - 7), paint);
-        canvas.drawLine(end, Offset(end.dx - 10, end.dy + 7), paint);
-      case ShapeKind.axes:
-        final cx = size.width * 0.5;
-        final cy = size.height * 0.5;
-        canvas.drawLine(Offset(0, cy), Offset(size.width, cy), paint);
-        canvas.drawLine(Offset(cx, 0), Offset(cx, size.height), paint);
-    }
+    paintShapeGeometry(
+      canvas: canvas,
+      kind: shape.shapeKind,
+      size: size,
+      pStart: Offset(shape.startX * size.width, shape.startY * size.height),
+      pEnd: Offset(shape.endX * size.width, shape.endY * size.height),
+      strokePaint: paint,
+      lineStyle: shape.lineStyle,
+      fillColor: shape.fillColor != null ? hexToColor(shape.fillColor!).withValues(alpha: 0.22) : null,
+    );
 
     if (selected) {
-      canvas.drawRect(
-        Offset.zero & size,
+      drawStyledPath(
+        canvas,
+        Path()..addRect(Offset.zero & size),
         Paint()
           ..color = const Color(0xFF4338CA)
           ..strokeWidth = 1.2
           ..style = PaintingStyle.stroke,
+        LineStyle.dashed,
       );
     }
   }
@@ -1036,6 +1695,73 @@ class _ShapeObjectPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ShapeObjectPainter oldDelegate) =>
       oldDelegate.shape != shape || oldDelegate.selected != selected;
+}
+
+class _BSplinePathPainter extends CustomPainter {
+  final PathCanvasObject pathObj;
+  final bool selected;
+
+  _BSplinePathPainter({required this.pathObj, required this.selected});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final nodes = pathObj.points.map((p) => Offset(p.x, p.y)).toList();
+    if (nodes.isEmpty) return;
+
+    final spline = buildUniformCubicBSplinePath(nodes, closed: pathObj.closed);
+    if (pathObj.fillColor != null && pathObj.closed) {
+      canvas.drawPath(
+        spline,
+        Paint()
+          ..color = hexToColor(pathObj.fillColor!).withValues(alpha: 0.25)
+          ..style = PaintingStyle.fill,
+      );
+    }
+
+    final strokePaint = Paint()
+      ..color = hexToColor(pathObj.strokeColor)
+      ..strokeWidth = pathObj.strokeWidth
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    drawStyledPath(canvas, spline, strokePaint, pathObj.lineStyle);
+
+    if (pathObj.arrowEnd && !pathObj.closed && nodes.length >= 2) {
+      drawArrowHead(canvas, nodes[nodes.length - 2], nodes.last, strokePaint);
+    }
+
+    if (selected) {
+      drawStyledPath(
+        canvas,
+        Path()..addRect(Offset.zero & size),
+        Paint()
+          ..color = const Color(0xFF4338CA).withValues(alpha: 0.7)
+          ..strokeWidth = 1.1
+          ..style = PaintingStyle.stroke,
+        LineStyle.dashed,
+      );
+      if (nodes.length >= 2) {
+        final ctrlPoly = Path()..moveTo(nodes.first.dx, nodes.first.dy);
+        for (var i = 1; i < nodes.length; i++) {
+          ctrlPoly.lineTo(nodes[i].dx, nodes[i].dy);
+        }
+        drawStyledPath(
+          canvas,
+          ctrlPoly,
+          Paint()
+            ..color = const Color(0xFF6366F1).withValues(alpha: 0.4)
+            ..strokeWidth = 1.0
+            ..style = PaintingStyle.stroke,
+          LineStyle.dotted,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _BSplinePathPainter oldDelegate) =>
+      oldDelegate.pathObj != pathObj || oldDelegate.selected != selected;
 }
 
 class _RulerTicksPainter extends CustomPainter {

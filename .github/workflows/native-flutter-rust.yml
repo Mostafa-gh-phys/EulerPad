@@ -74,15 +74,18 @@ jobs:
           cp -a /tmp/onnxruntime-linux-x64-1.31.1/lib/libonnxruntime*.so* build/linux/x64/release/bundle/lib/
           rm -rf /tmp/onnxruntime-linux-x64-1.31.1*
 
-      - name: Embed Offline ONNX Handwriting Models (<200 MB)
+      - name: Embed Offline ONNX Handwriting & Math LaTeX Models
         run: |
           MODELS_DIR="native_app/flutter_app/build/linux/x64/release/bundle/onnx_models"
           mkdir -p "${MODELS_DIR}"
           curl -fSL -o "${MODELS_DIR}/en_PP-OCRv4_rec_infer.onnx" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/rec/english/model.onnx"
           curl -fSL -o "${MODELS_DIR}/en_dict.txt" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/rec/english/dict.txt"
-          curl -fSL -o "${MODELS_DIR}/trocr_encoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/encoder_model_quantized.onnx"
-          curl -fSL -o "${MODELS_DIR}/trocr_decoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/decoder_model_quantized.onnx"
-          curl -fSL -o "${MODELS_DIR}/trocr_tokenizer.json" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/tokenizer.json"
+          curl -fSL -o "${MODELS_DIR}/trocr_encoder_int8.onnx" "https://huggingface.co/Xenova/trocr-base-handwritten/resolve/main/onnx/encoder_model_quantized.onnx"
+          curl -fSL -o "${MODELS_DIR}/trocr_decoder_int8.onnx" "https://huggingface.co/Xenova/trocr-base-handwritten/resolve/main/onnx/decoder_model_quantized.onnx"
+          curl -fSL -o "${MODELS_DIR}/trocr_tokenizer.json" "https://huggingface.co/Xenova/trocr-base-handwritten/resolve/main/tokenizer.json"
+          curl -fSL -o "${MODELS_DIR}/rapid_latex_encoder.onnx" "https://huggingface.co/inYourOwnBrowser/rapid-latex-ocr-onnx/resolve/main/encoder.onnx"
+          curl -fSL -o "${MODELS_DIR}/rapid_latex_decoder.onnx" "https://huggingface.co/inYourOwnBrowser/rapid-latex-ocr-onnx/resolve/main/decoder.onnx"
+          curl -fSL -o "${MODELS_DIR}/latex_tokenizer.json" "https://huggingface.co/inYourOwnBrowser/rapid-latex-ocr-onnx/resolve/main/tokenizer.json"
           ls -lh "${MODELS_DIR}"
 
       - name: Package EulerPad Linux AppImage & Portable Archive
@@ -159,7 +162,7 @@ jobs:
           Copy-Item "$env:TEMP\ort_win\onnxruntime-win-x64-1.31.1\lib\*.dll" build\windows\x64\runner\Release\ -Force
           Remove-Item "$env:TEMP\onnxruntime-win-x64-1.31.1.zip","$env:TEMP\ort_win" -Recurse -Force
 
-      - name: Embed Offline ONNX Handwriting Models (<200 MB) & Zip Release
+      - name: Embed Offline ONNX Handwriting & Math LaTeX Models & Zip Release
         run: |
           $ver = $env:APP_VERSION.TrimStart('v')
           $relDir = "native_app\flutter_app\build\windows\x64\runner\Release"
@@ -167,9 +170,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path $modelsDir | Out-Null
           curl.exe -fSL -o "$modelsDir\en_PP-OCRv4_rec_infer.onnx" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/rec/english/model.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           curl.exe -fSL -o "$modelsDir\en_dict.txt" "https://huggingface.co/xberg-io/paddleocr-onnx-models/resolve/main/rec/english/dict.txt" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          curl.exe -fSL -o "$modelsDir\trocr_encoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/encoder_model_quantized.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          curl.exe -fSL -o "$modelsDir\trocr_decoder_int8.onnx" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/onnx/decoder_model_quantized.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          curl.exe -fSL -o "$modelsDir\trocr_tokenizer.json" "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/tokenizer.json" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\trocr_encoder_int8.onnx" "https://huggingface.co/Xenova/trocr-base-handwritten/resolve/main/onnx/encoder_model_quantized.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\trocr_decoder_int8.onnx" "https://huggingface.co/Xenova/trocr-base-handwritten/resolve/main/onnx/decoder_model_quantized.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\trocr_tokenizer.json" "https://huggingface.co/Xenova/trocr-base-handwritten/resolve/main/tokenizer.json" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\rapid_latex_encoder.onnx" "https://huggingface.co/inYourOwnBrowser/rapid-latex-ocr-onnx/resolve/main/encoder.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\rapid_latex_decoder.onnx" "https://huggingface.co/inYourOwnBrowser/rapid-latex-ocr-onnx/resolve/main/decoder.onnx" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fSL -o "$modelsDir\latex_tokenizer.json" "https://huggingface.co/inYourOwnBrowser/rapid-latex-ocr-onnx/resolve/main/tokenizer.json" ; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path "$relDir\*" -DestinationPath "EulerPad-$ver-Windows-x64.zip" -Force
 
       - uses: actions/upload-artifact@v4

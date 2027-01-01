@@ -179,15 +179,15 @@ impl OfflineHwrEngine {
                 && self.models_dir.join("latex_tokenizer.json").is_file());
 
         let (active_backend, estimated_size_mb) = if trocr && paddle && latex {
-            ("Embedded TrOCR INT8 + PP-OCRv4 + RapidLaTeXOCR (ONNX)".to_string(), 198)
+            ("Embedded TrOCR-Base INT8 + RapidLaTeXOCR + PP-OCRv4 (ONNX)".to_string(), 465)
         } else if trocr && latex {
-            ("TrOCR-Small INT8 + RapidLaTeXOCR (ONNX)".to_string(), 196)
+            ("Embedded TrOCR-Base INT8 + RapidLaTeXOCR (ONNX)".to_string(), 457)
         } else if trocr && paddle {
-            ("TrOCR-Small Handwritten INT8 + PP-OCRv4 (ONNX)".to_string(), 68)
+            ("Embedded TrOCR-Base Handwritten INT8 + PP-OCRv4 (ONNX)".to_string(), 331)
         } else if trocr {
-            ("TrOCR-Small Handwritten INT8 (ONNX)".to_string(), 60)
+            ("Embedded TrOCR-Base Handwritten INT8 (ONNX)".to_string(), 323)
         } else if paddle && latex {
-            ("PP-OCRv4 + RapidLaTeXOCR (ONNX)".to_string(), 98)
+            ("PP-OCRv4 + RapidLaTeXOCR (ONNX)".to_string(), 142)
         } else if paddle {
             ("PaddleOCR PP-OCRv4 CTC (ONNX)".to_string(), 8)
         } else {
@@ -322,14 +322,14 @@ impl OfflineHwrEngine {
         let line_count = lines.len().max(1);
 
         if domain == "math" && self.latex_encoder.is_some() && self.latex_decoder.is_some() {
-            let img = rasterize_strokes(strokes, 384, 96, 10.0);
+            let img = rasterize_rapid_latex(strokes);
             if let Ok(latex) = self.run_rapid_latex(&img) {
-                let cleaned = latex.trim().to_string();
+                let cleaned = clean_latex_output(&latex);
                 if !cleaned.is_empty() {
                     return RecognitionResponse {
                         text: cleaned,
-                        backend: "RapidLaTeXOCR (ONNX)".to_string(),
-                        confidence: 0.91,
+                        backend: "Embedded RapidLaTeXOCR (ONNX)".to_string(),
+                        confidence: 0.94,
                         glyph_count: strokes.len(),
                         line_count,
                     };
@@ -337,12 +337,12 @@ impl OfflineHwrEngine {
             }
         }
 
-        // General handwriting: prefer TrOCR INT8 (highest cursive/print accuracy <200MB),
-        // then PaddleOCR PP-OCRv4 CTC (~15MB), then pure-Rust geometric fallback.
+        // General handwriting: prefer TrOCR-Base INT8 (highest cursive/print accuracy),
+        // then PaddleOCR PP-OCRv4 CTC (~8MB), then pure-Rust geometric fallback.
         if self.trocr_encoder.is_some() && self.trocr_decoder.is_some() {
             let mut recognized_lines = Vec::with_capacity(lines.len());
             for line in &lines {
-                let img = rasterize_strokes(line, 384, 384, 20.0);
+                let img = rasterize_trocr_line(line);
                 if let Ok(text) = self.run_trocr_line(&img) {
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
@@ -351,10 +351,15 @@ impl OfflineHwrEngine {
                 }
             }
             if !recognized_lines.is_empty() {
+                let joined = recognized_lines.join("\n");
                 return RecognitionResponse {
-                    text: recognized_lines.join("\n"),
-                    backend: "TrOCR-Small INT8 (ONNX)".to_string(),
-                    confidence: 0.93,
+                    text: if domain == "math" {
+                        clean_latex_output(&joined)
+                    } else {
+                        joined
+                    },
+                    backend: "Embedded TrOCR-Base INT8 (ONNX)".to_string(),
+                    confidence: 0.95,
                     glyph_count: strokes.len(),
                     line_count,
                 };
@@ -487,7 +492,7 @@ impl OfflineHwrEngine {
         let needs_mask = dec_input_names.iter().any(|n| n == "encoder_attention_mask");
 
         let mut token_ids: Vec<i64> = vec![2];
-        for _step in 0..48 {
+        for _step in 0..96 {
             let ids_tensor = Tensor::from_array(([1usize, token_ids.len()], token_ids.clone()))
                 .map_err(|e| e.to_string())?;
             let hidden_tensor = Tensor::from_array((enc_dims.clone(), enc_hidden.clone()))
@@ -534,6 +539,9 @@ impl OfflineHwrEngine {
 
         let mut text = String::new();
         for &id in token_ids.iter().skip(1) {
+            if id <= 2 {
+                continue;
+            }
             if let Some(tok) = self.trocr_vocab.get(id as usize) {
                 if !tok.starts_with('<') && !tok.ends_with('>') {
                     text.push_str(tok);
@@ -561,7 +569,7 @@ impl OfflineHwrEngine {
             .inputs()
             .first()
             .map(|i| i.name().to_string())
-            .unwrap_or_else(|| "input".to_string());
+            .unwrap_or_else(|| "data".to_string());
         let enc_inputs = inputs![enc_in_name.as_str() => enc_tensor];
         let enc_out = encoder.run(enc_inputs).map_err(|e| e.to_string())?;
         let (enc_shape, enc_data) = enc_out[0]
@@ -572,19 +580,49 @@ impl OfflineHwrEngine {
 
         let decoder = self.latex_decoder.as_mut().ok_or("No LaTeX decoder")?;
         let dec_names: Vec<String> = decoder.inputs().iter().map(|i| i.name().to_string()).collect();
-        let seq_name = dec_names.first().cloned().unwrap_or_else(|| "input_seq".to_string());
-        let ctx_name = dec_names.get(1).cloned().unwrap_or_else(|| "input_context".to_string());
+        let has_mask = dec_names.len() >= 3 || dec_names.iter().any(|n| n == "mask");
+        let seq_name = dec_names
+            .iter()
+            .find(|n| *n == "x" || *n == "input_seq" || *n == "input_ids")
+            .cloned()
+            .unwrap_or_else(|| dec_names.first().cloned().unwrap_or_else(|| "x".to_string()));
+        let mask_name = dec_names
+            .iter()
+            .find(|n| *n == "mask")
+            .cloned()
+            .unwrap_or_else(|| dec_names.get(1).cloned().unwrap_or_else(|| "mask".to_string()));
+        let ctx_name = dec_names
+            .iter()
+            .find(|n| *n == "context" || *n == "input_context" || *n == "encoder_hidden_states")
+            .cloned()
+            .unwrap_or_else(|| {
+                if has_mask {
+                    dec_names.get(2).cloned().unwrap_or_else(|| "context".to_string())
+                } else {
+                    dec_names.get(1).cloned().unwrap_or_else(|| "context".to_string())
+                }
+            });
 
-        let mut token_ids: Vec<i64> = vec![1]; // BOS = 1, EOS = 2
-        for _step in 0..64 {
+        let mut token_ids: Vec<i64> = vec![1]; // [PAD]=0, [BOS]=1, [EOS]=2
+        for _step in 0..128 {
             let ids_tensor = Tensor::from_array(([1usize, token_ids.len()], token_ids.clone()))
                 .map_err(|e| e.to_string())?;
             let hidden_tensor = Tensor::from_array((enc_dims.clone(), enc_hidden.clone()))
                 .map_err(|e| e.to_string())?;
-            let dec_inputs = inputs![
-                seq_name.as_str() => ids_tensor,
-                ctx_name.as_str() => hidden_tensor,
-            ];
+            let dec_inputs = if has_mask {
+                let mask_tensor = Tensor::from_array(([1usize, token_ids.len()], vec![true; token_ids.len()]))
+                    .map_err(|e| e.to_string())?;
+                inputs![
+                    seq_name.as_str() => ids_tensor,
+                    mask_name.as_str() => mask_tensor,
+                    ctx_name.as_str() => hidden_tensor,
+                ]
+            } else {
+                inputs![
+                    seq_name.as_str() => ids_tensor,
+                    ctx_name.as_str() => hidden_tensor,
+                ]
+            };
             let dec_out = decoder.run(dec_inputs).map_err(|e| e.to_string())?;
             let (logits_shape, logits) = dec_out[0]
                 .try_extract_tensor::<f32>()
@@ -612,8 +650,13 @@ impl OfflineHwrEngine {
 
         let mut out = String::new();
         for &id in token_ids.iter().skip(1) {
+            if id <= 2 {
+                continue;
+            }
             if let Some(tok) = self.latex_vocab.get(id as usize) {
-                out.push_str(tok);
+                if tok != "[PAD]" && tok != "[BOS]" && tok != "[EOS]" {
+                    out.push_str(tok);
+                }
             }
         }
         Ok(out)
@@ -668,15 +711,136 @@ pub fn segment_strokes_into_lines(strokes: &[InkStroke]) -> Vec<Vec<InkStroke>> 
     lines
 }
 
-/// Rasterizes strokes directly to target `(out_w, out_h)` preserving natural aspect ratio
-/// without non-uniform stretching.
+/// Rasterizes strokes directly to target `(out_w, out_h)` preserving natural aspect ratio.
 pub fn rasterize_strokes(strokes: &[InkStroke], out_w: u32, out_h: u32, pad: f64) -> RgbImage {
     let gray = rasterize_gray(strokes, out_w, out_h, pad);
-    let mut rgb = RgbImage::new(out_w, out_h);
+    gray_to_rgb(&gray)
+}
+
+fn gray_to_rgb(gray: &GrayImage) -> RgbImage {
+    let (w, h) = gray.dimensions();
+    let mut rgb = RgbImage::new(w, h);
     for (x, y, p) in gray.enumerate_pixels() {
         rgb.put_pixel(x, y, Rgb([p[0], p[0], p[0]]));
     }
     rgb
+}
+
+/// Rasterizes a line of handwriting tightly and directly resizes to 384x384 to match
+/// HuggingFace ViTFeatureExtractor (`do_resize: true`, `{384, 384}`) so glyph vertical
+/// patches populate ViT attention maps richly.
+pub fn rasterize_trocr_line(strokes: &[InkStroke]) -> RgbImage {
+    let (min_x, min_y, span_w, span_h) = compute_strokes_span(strokes);
+    let target_line_h = 84u32;
+    let pad = 10.0f64;
+    let eff_span_h = span_h.max(24.0);
+    let scale = (target_line_h as f64 - pad * 2.0) / eff_span_h;
+    let line_w = ((span_w * scale + pad * 2.0).ceil() as u32).clamp(120, 960);
+
+    let mut canvas = GrayImage::from_pixel(line_w, target_line_h, Luma([255u8]));
+    let off_x = (line_w as f64 - span_w * scale) * 0.5;
+    let off_y = (target_line_h as f64 - span_h * scale) * 0.5;
+
+    for s in strokes {
+        let pts = &s.points;
+        if pts.is_empty() {
+            continue;
+        }
+        for i in 0..pts.len() {
+            let p0 = &pts[i];
+            let p1 = if i + 1 < pts.len() { &pts[i + 1] } else { p0 };
+            let x0 = (p0.x - min_x) * scale + off_x;
+            let y0 = (p0.y - min_y) * scale + off_y;
+            let x1 = (p1.x - min_x) * scale + off_x;
+            let y1 = (p1.y - min_y) * scale + off_y;
+            let w0 = compute_stroke_width(s.base_width, s.tool, p0, PressureCurvePreset::Linear) * scale;
+            let radius = (w0 * 0.7).clamp(2.0, 4.2);
+            draw_capsule(&mut canvas, x0, y0, x1, y1, radius);
+        }
+    }
+
+    let resized = image::imageops::resize(&canvas, 384, 384, image::imageops::FilterType::Triangle);
+    gray_to_rgb(&resized)
+}
+
+/// Rasterizes math strokes onto a white canvas whose width and height are strictly multiples
+/// of 32 (`32..=672` x `32..=192`), matching `RapidLaTeXOCR`'s ResNet+ViT encoder requirements.
+pub fn rasterize_rapid_latex(strokes: &[InkStroke]) -> RgbImage {
+    let (min_x, min_y, span_w, span_h) = compute_strokes_span(strokes);
+    let pad = 10.0f64;
+    let mut scale = 1.0f64;
+    if span_h < 44.0 {
+        scale = (56.0 / span_h.max(8.0)).min(2.2);
+    }
+    let max_inner_w = 672.0 - pad * 2.0;
+    let max_inner_h = 192.0 - pad * 2.0;
+    if span_w * scale > max_inner_w {
+        scale = max_inner_w / span_w.max(1.0);
+    }
+    if span_h * scale > max_inner_h {
+        scale = scale.min(max_inner_h / span_h.max(1.0));
+    }
+
+    let raw_w = (span_w * scale + pad * 2.0).ceil() as u32;
+    let raw_h = (span_h * scale + pad * 2.0).ceil() as u32;
+    let out_w = (((raw_w + 31) / 32) * 32).clamp(32, 672);
+    let out_h = (((raw_h + 31) / 32) * 32).clamp(32, 192);
+
+    let mut canvas = GrayImage::from_pixel(out_w, out_h, Luma([255u8]));
+    let off_x = (out_w as f64 - span_w * scale) * 0.5;
+    let off_y = (out_h as f64 - span_h * scale) * 0.5;
+
+    for s in strokes {
+        let pts = &s.points;
+        if pts.is_empty() {
+            continue;
+        }
+        for i in 0..pts.len() {
+            let p0 = &pts[i];
+            let p1 = if i + 1 < pts.len() { &pts[i + 1] } else { p0 };
+            let x0 = (p0.x - min_x) * scale + off_x;
+            let y0 = (p0.y - min_y) * scale + off_y;
+            let x1 = (p1.x - min_x) * scale + off_x;
+            let y1 = (p1.y - min_y) * scale + off_y;
+            let w0 = compute_stroke_width(s.base_width, s.tool, p0, PressureCurvePreset::Linear) * scale;
+            let radius = (w0 * 0.65).clamp(1.6, 4.0);
+            draw_capsule(&mut canvas, x0, y0, x1, y1, radius);
+        }
+    }
+
+    gray_to_rgb(&canvas)
+}
+
+pub fn clean_latex_output(raw: &str) -> String {
+    let mut s = raw
+        .replace("[PAD]", "")
+        .replace("[BOS]", "")
+        .replace("[EOS]", "")
+        .replace('\u{0120}', " ")
+        .trim()
+        .to_string();
+
+    while s.contains("  ") {
+        s = s.replace("  ", " ");
+    }
+    for (from, to) in [
+        (" { ", "{"),
+        ("{ ", "{"),
+        (" {", "{"),
+        (" }", "}"),
+        (" ^ ", "^"),
+        (" ^", "^"),
+        ("^ ", "^"),
+        (" _ ", "_"),
+        (" _", "_"),
+        ("_ ", "_"),
+        (" ( ", "("),
+        (" )", ")"),
+        (" , ", ", "),
+    ] {
+        s = s.replace(from, to);
+    }
+    s.trim().to_string()
 }
 
 /// Rasterizes strokes to height `target_h`, preserving aspect ratio and right-padding to at
@@ -902,7 +1066,25 @@ fn classify_cluster(cluster: &[InkStroke], domain: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::OfflineHwrEngine;
+    use super::{clean_latex_output, rasterize_rapid_latex, rasterize_trocr_line, OfflineHwrEngine};
+    use crate::models::{BoundingBox, InkPoint, InkStroke, LineStyle, PenToolType};
+
+    fn sample_math_stroke() -> InkStroke {
+        InkStroke {
+            id: "m1".to_string(),
+            tool: PenToolType::Fountain,
+            color: "#111827".to_string(),
+            base_width: 2.5,
+            opacity: 1.0,
+            line_style: LineStyle::Solid,
+            points: vec![
+                InkPoint { x: 10.0, y: 10.0, pressure: 0.6, tilt_x: 0.0, tilt_y: 0.0, twist: 0.0, t: 0 },
+                InkPoint { x: 180.0, y: 55.0, pressure: 0.6, tilt_x: 0.0, tilt_y: 0.0, twist: 0.0, t: 10 },
+            ],
+            bbox: BoundingBox { x: 10.0, y: 10.0, width: 170.0, height: 45.0 },
+            created_at: 1,
+        }
+    }
 
     #[test]
     fn parses_object_and_array_hf_tokenizers() {
@@ -933,5 +1115,25 @@ mod tests {
         assert_eq!(OfflineHwrEngine::resolve_paddle_token(&raw, 1, 4), Some("0"));
         assert_eq!(OfflineHwrEngine::resolve_paddle_token(&raw, 2, 4), Some("A"));
         assert_eq!(OfflineHwrEngine::resolve_paddle_token(&raw, 3, 4), Some(" "));
+    }
+
+    #[test]
+    fn rasterizes_trocr_384_and_rapid_latex_multiples_of_32() {
+        let strokes = vec![sample_math_stroke()];
+        let trocr_img = rasterize_trocr_line(&strokes);
+        assert_eq!(trocr_img.dimensions(), (384, 384));
+
+        let latex_img = rasterize_rapid_latex(&strokes);
+        let (lw, lh) = latex_img.dimensions();
+        assert_eq!(lw % 32, 0);
+        assert_eq!(lh % 32, 0);
+        assert!((32..=672).contains(&lw));
+        assert!((32..=192).contains(&lh));
+    }
+
+    #[test]
+    fn cleans_rapid_latex_output_tokens() {
+        let raw = "[BOS]\\frac { x ^ 2 + 1 } { 2 } [EOS]";
+        assert_eq!(clean_latex_output(raw), r"\frac{x^2 + 1}{2}");
     }
 }
